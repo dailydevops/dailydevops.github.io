@@ -77,17 +77,17 @@
 </span></span><span class="line"><span class="cl">        <span class="na">Visible=</span><span class="s">&#34;false&#34;</span> <span class="nt">/&gt;</span>
 </span></span><span class="line"><span class="cl"><span class="nt">&lt;/ItemGroup&gt;</span>
 </span></span></code></pre></div><p>This works, and it is also a trap with a bow on it. All analyzers in a consumer&rsquo;s build share a load context per host — if two generator packages each bundle a <em>different</em> version of the same dependency, one of them loses, non-deterministically, depending on load order. This is not theoretical; it is a recurring issue label in half the generator repositories on GitHub.</p><p>Which is why my actual advice is blunter: the correct number of dependencies for a source generator is <strong>zero</strong>. You are generating strings from syntax. You do not need a JSON library — <a href="/posts/incremental-source-generators-pipeline-patterns/">part 2&rsquo;s <code>AdditionalTexts</code> pattern</a> can parse a config file with fifty lines of hand-rolled code that never version-conflicts with anyone. Every dependency you bundle is a collision waiting for a consumer whose build you cannot see.</p><h2 id="delivering-the-marker-attribute"><a href="/posts/incremental-source-generators-packaging/#delivering-the-marker-attribute" title="Delivering the Marker Attribute">Delivering the Marker Attribute</a></h2><p>Your generator triggers on an attribute. Somebody has to define it, and you have exactly two good options.</p><p><strong>Option 1: generate it</strong>, via <code>RegisterPostInitializationOutput</code> as shown in <a href="/posts/incremental-source-generators-pipeline-patterns/">part 2</a> — with two refinements for shipping. The attribute must be <code>internal</code>, because if two projects in one solution both use your generator, two <code>public</code> copies of the same attribute type produce ambiguity errors the moment one project references the other. And it should be <code>[Conditional]</code>, so that applications of it vanish from the compiled output:</p><div class="highlight"><pre tabindex="0" class="chroma"><code class="language-csharp" data-lang="csharp"><span class="line"><span class="cl"><span class="kd">private</span> <span class="kd">const</span> <span class="kt">string</span> <span class="n">AttributeSource</span> <span class="p">=</span> <span class="s">&#34;&#34;&#34;
-</span></span></span><span class="line"><span class="cl">    <span class="c1">// &lt;auto-generated/&gt;</span>
-</span></span><span class="line"><span class="cl">    <span class="k">namespace</span> <span class="nn">AutoToString</span><span class="p">;</span>
+</span></span></span><span class="line"><span class="cl"><span class="s">    // &lt;auto-generated/&gt;
+</span></span></span><span class="line"><span class="cl"><span class="s">    namespace AutoToString;
+</span></span></span><span class="line"><span class="cl"><span class="s">
+</span></span></span><span class="line"><span class="cl"><span class="s">    /// &lt;summary&gt;Marks a partial class for generation.&lt;/summary&gt;
+</span></span></span><span class="line"><span class="cl"><span class="s">    [System.AttributeUsage(System.AttributeTargets.Class)]
+</span></span></span><span class="line"><span class="cl"><span class="s">    [System.Diagnostics.Conditional(&#34;AUTOTOSTRING_KEEP_ATTRIBUTE&#34;)]
+</span></span></span><span class="line"><span class="cl"><span class="s">    internal sealed class AutoToStringAttribute : System.Attribute
+</span></span></span><span class="line"><span class="cl"><span class="s">    {
+</span></span></span><span class="line"><span class="cl"><span class="s">    }
+</span></span></span><span class="line"><span class="cl"><span class="s">    &#34;&#34;&#34;</span><span class="p">;</span>
 </span></span><span class="line"><span class="cl">
-</span></span><span class="line"><span class="cl">    <span class="cs">/// &lt;summary&gt;Marks a partial class for generation.&lt;/summary&gt;</span>
-</span></span><span class="line"><span class="cl"><span class="na">    [System.AttributeUsage(System.AttributeTargets.Class)]</span>
-</span></span><span class="line"><span class="cl"><span class="na">    [System.Diagnostics.Conditional(&#34;AUTOTOSTRING_KEEP_ATTRIBUTE&#34;)]</span>
-</span></span><span class="line"><span class="cl">    <span class="kd">internal</span> <span class="kd">sealed</span> <span class="k">class</span> <span class="nc">AutoToStringAttribute</span> <span class="p">:</span> <span class="n">System</span><span class="p">.</span><span class="n">Attribute</span>
-</span></span><span class="line"><span class="cl">    <span class="p">{</span>
-</span></span><span class="line"><span class="cl">    <span class="p">}</span>
-</span></span><span class="line"><span class="cl">    <span class="s">&#34;&#34;&#34;;
-</span></span></span><span class="line"><span class="cl">
 </span></span><span class="line"><span class="cl"><span class="kd">public</span> <span class="k">void</span> <span class="n">Initialize</span><span class="p">(</span><span class="n">IncrementalGeneratorInitializationContext</span> <span class="n">context</span><span class="p">)</span>
 </span></span><span class="line"><span class="cl"><span class="p">{</span>
 </span></span><span class="line"><span class="cl">    <span class="n">context</span><span class="p">.</span><span class="n">RegisterPostInitializationOutput</span><span class="p">(</span><span class="kd">static</span> <span class="n">ctx</span> <span class="p">=&gt;</span>
