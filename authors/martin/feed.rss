@@ -10,7 +10,7 @@
     <description>Recent content in Martin Stühmer: CTO &amp; DevOps Engineer on Daily DevOps &amp; .NET</description>
     <language>en</language>
     <copyright>© 2026 Daily DevOps &amp; .NET</copyright>
-    <lastBuildDate>Tue, 29 Dec 2026 12:49:05 +0000</lastBuildDate>
+    <lastBuildDate>Tue, 29 Dec 2026 14:08:46 +0000</lastBuildDate>
     <image>
       <url>https://daily-devops.net/images/logo_hu_4860a83d35cb068.png</url>
       <title>Martin Stühmer: CTO &amp; DevOps Engineer on Daily DevOps &amp; .NET</title>
@@ -22,6 +22,145 @@
     <atom:link type="text/html" href="https://daily-devops.net/authors/martin/" hreflang="en" rel="alternate"/>
     <atom:link type="application/atom+xml" href="https://daily-devops.net/authors/martin/feed.atom" hreflang="en" rel="alternate"/>
     <atom:link type="application/feed+json" href="https://daily-devops.net/authors/martin/feed.json" hreflang="en" rel="alternate"/>
+    <item>
+      <guid isPermaLink="true">https://daily-devops.net/posts/strongly-typed-ids-1-primitive-obsession/</guid>
+      <link>https://daily-devops.net/posts/strongly-typed-ids-1-primitive-obsession/</link>
+      <title>Why an OrderId Is Not a Guid: Strongly Typed IDs in .NET</title>
+      <pubDate>Tue, 29 Dec 2026 15:00:00 +0100</pubDate>
+      <dc:creator>Martin Stühmer</dc:creator>
+      <description>A method with two Guid parameters accepts its arguments in either order, and the compiler never objects. NetEvolve.Ids turns a partial struct into a
+complete ID type, so the mix-up becomes a build error. This post covers the generated members, our design opinions, the limits and a
+comparison with StronglyTypedId and Vogen.</description>
+      <content:encoded><![CDATA[<p>Here is a method that compiles without complaint:</p>
+<div class="highlight"><pre tabindex="0" class="chroma"><code class="language-csharp" data-lang="csharp"><span class="line"><span class="cl"><span class="kd">public</span> <span class="n">Order</span> <span class="n">GetOrder</span><span class="p">(</span><span class="n">Guid</span> <span class="n">customerId</span><span class="p">,</span> <span class="n">Guid</span> <span class="n">orderId</span><span class="p">)</span> <span class="p">=&gt;</span> <span class="n">_repository</span><span class="p">.</span><span class="n">Load</span><span class="p">(</span><span class="n">customerId</span><span class="p">,</span> <span class="n">orderId</span><span class="p">);</span>
+</span></span><span class="line"><span class="cl">
+</span></span><span class="line"><span class="cl"><span class="c1">// Arguments swapped: no error, no warning.</span>
+</span></span><span class="line"><span class="cl"><span class="kt">var</span> <span class="n">order</span> <span class="p">=</span> <span class="n">GetOrder</span><span class="p">(</span><span class="n">orderId</span><span class="p">,</span> <span class="n">customerId</span><span class="p">);</span>
+</span></span></code></pre></div><p>Every <code>Guid</code> looks like every other <code>Guid</code>. Parameter names document the intent, and the compiler ignores them. This is primitive obsession applied to identifiers: one of the cheapest design smells to fix and, when it bites, one of the most annoying to find, because whether the swapped call returns nothing or someone else&rsquo;s data depends on the repository behind it.</p>
+<p>This is part 1 of 4 on typed IDs with <a href="https://github.com/dailydevops/ids" target="_blank" rel="noopener external noreferrer">NetEvolve.Ids</a>, a source generator my colleagues and I wrote, and the series asks one question: can an <code>OrderId</code> be a real type in every layer of a system without paying for it? A typed ID makes four promises, and each part tests one against evidence: the compiler catches the mix-up (this part), it costs nothing at run time, it survives every boundary of the process, and it costs nothing at build time. The last part gives the four verdicts and says who should adopt it.</p>
+<p>The series uses the same three IDs throughout: <code>OrderId</code> and <code>CustomerId</code> (both <code>Guid</code>) and <code>LineId</code> (<code>int</code>). The <code>Guid</code> arguments in the example above are those two, and the swapped <code>GetOrder(orderId, customerId)</code> is the call every part comes back to. Here I show what the generator emits, argue the design decisions I consider opinions rather than facts, and compare it with StronglyTypedId and Vogen, including the rows where they are ahead.</p>
+
+
+
+
+<h2 id="what-a-typed-id-changes"><a href="/posts/strongly-typed-ids-1-primitive-obsession/#what-a-typed-id-changes" title="What a typed ID changes">What a typed ID changes</a></h2>
+<p>The fix is old and boring: give each identifier its own type, a typed ID. With <code>CustomerId</code> and <code>OrderId</code> in the signature, the same swapped call stops compiling:</p>
+<div class="highlight"><pre tabindex="0" class="chroma"><code class="language-csharp" data-lang="csharp"><span class="line"><span class="cl"><span class="kd">public</span> <span class="n">Order</span> <span class="n">GetOrder</span><span class="p">(</span><span class="n">CustomerId</span> <span class="n">customerId</span><span class="p">,</span> <span class="n">OrderId</span> <span class="n">orderId</span><span class="p">)</span> <span class="p">=&gt;</span> <span class="n">_repository</span><span class="p">.</span><span class="n">Load</span><span class="p">(</span><span class="n">customerId</span><span class="p">,</span> <span class="n">orderId</span><span class="p">);</span>
+</span></span><span class="line"><span class="cl">
+</span></span><span class="line"><span class="cl"><span class="kt">var</span> <span class="n">order</span> <span class="p">=</span> <span class="n">GetOrder</span><span class="p">(</span><span class="n">orderId</span><span class="p">,</span> <span class="n">customerId</span><span class="p">);</span> <span class="c1">// does not compile</span>
+</span></span></code></pre></div><p>Nothing clever happens here. The two types are different, so the compiler rejects the swap, and the ID also gets a place for behavior (formatting, parsing, an <code>Empty</code> value) that a raw <code>Guid</code> never had. The reason teams do not do this by hand is the ceremony. A usable ID struct needs a constructor, equality, hash code, comparison, <code>ToString</code>, parsing, conversions, and then the serializers, the EF Core converter and the OpenAPI schema. Writing that once is tedious, and writing it for every entity while keeping it consistent is exactly the job for a source generator (if you want the mechanics, see <a href="/posts/incremental-source-generators-done-right/">how incremental generators are built</a>).</p>
+
+
+
+
+<h2 id="what-netevolveids-generates"><a href="/posts/strongly-typed-ids-1-primitive-obsession/#what-netevolveids-generates" title="What NetEvolve.Ids generates">What NetEvolve.Ids generates</a></h2>
+<p>You declare a <code>partial struct</code> and put <code>[Id&lt;T&gt;]</code> on it, where <code>T</code> is the backing type. This is the whole input for our running example, a shop assembly named <code>MyShop</code>:</p>
+<div class="highlight"><pre tabindex="0" class="chroma"><code class="language-csharp" data-lang="csharp"><span class="line"><span class="cl"><span class="k">using</span> <span class="nn">System</span><span class="p">;</span>
+</span></span><span class="line"><span class="cl"><span class="k">using</span> <span class="nn">NetEvolve.Ids</span><span class="p">;</span>
+</span></span><span class="line"><span class="cl"><span class="na">
+</span></span></span><span class="line"><span class="cl"><span class="na">[Id&lt;Guid&gt;]</span>
+</span></span><span class="line"><span class="cl"><span class="kd">public</span> <span class="kd">partial</span> <span class="k">struct</span> <span class="nc">OrderId</span><span class="p">;</span>
+</span></span><span class="line"><span class="cl"><span class="na">
+</span></span></span><span class="line"><span class="cl"><span class="na">[Id&lt;Guid&gt;]</span>
+</span></span><span class="line"><span class="cl"><span class="kd">public</span> <span class="kd">partial</span> <span class="k">struct</span> <span class="nc">CustomerId</span><span class="p">;</span>
+</span></span><span class="line"><span class="cl"><span class="na">
+</span></span></span><span class="line"><span class="cl"><span class="na">[Id&lt;int&gt;]</span>
+</span></span><span class="line"><span class="cl"><span class="kd">public</span> <span class="kd">partial</span> <span class="k">struct</span> <span class="nc">LineId</span><span class="p">;</span>
+</span></span></code></pre></div><p>Install it with <code>dotnet add package NetEvolve.Ids --version 0.49.11</code>, the release that was current on 2026-12-27. The package is flagged as a development dependency, so the command writes <code>PrivateAssets=&quot;all&quot;</code> for you, and the generator stays out of the dependencies of your own package. With central package management the version lives in <code>Directory.Packages.props</code> and the reference looks like this:</p>
+<div class="highlight"><pre tabindex="0" class="chroma"><code class="language-xml" data-lang="xml"><span class="line"><span class="cl"><span class="nt">&lt;PackageReference</span> <span class="na">Include=</span><span class="s">&#34;NetEvolve.Ids&#34;</span> <span class="na">PrivateAssets=</span><span class="s">&#34;all&#34;</span> <span class="nt">/&gt;</span>
+</span></span></code></pre></div><p>The generator then emits a <code>readonly partial struct</code> with a constructor taking the raw value and <code>Value</code>, plus <code>Empty</code> and <code>IsEmpty</code>. It adds <code>Equals</code>, <code>GetHashCode</code>, <code>CompareTo</code> and the comparison and equality operators, and <code>ToString</code> together with <code>IFormattable</code>, <code>ISpanFormattable</code> and <code>IUtf8SpanFormattable</code>. Parsing comes through <code>IParsable&lt;T&gt;</code>, <code>ISpanParsable&lt;T&gt;</code> and <code>IUtf8SpanParsable&lt;T&gt;</code>, and there are explicit conversions from and to the raw type. In use, it reads like this:</p>
+<div class="highlight"><pre tabindex="0" class="chroma"><code class="language-csharp" data-lang="csharp"><span class="line"><span class="cl"><span class="kt">var</span> <span class="n">id</span> <span class="p">=</span> <span class="k">new</span> <span class="n">LineId</span><span class="p">(</span><span class="m">42</span><span class="p">);</span>
+</span></span><span class="line"><span class="cl"><span class="n">Console</span><span class="p">.</span><span class="n">WriteLine</span><span class="p">(</span><span class="n">id</span><span class="p">.</span><span class="n">Value</span><span class="p">);</span>                  <span class="c1">// 42</span>
+</span></span><span class="line"><span class="cl">
+</span></span><span class="line"><span class="cl"><span class="kt">var</span> <span class="n">parsed</span> <span class="p">=</span> <span class="n">LineId</span><span class="p">.</span><span class="n">Parse</span><span class="p">(</span><span class="s">&#34;42&#34;</span><span class="p">,</span> <span class="kc">null</span><span class="p">);</span>
+</span></span><span class="line"><span class="cl"><span class="n">Console</span><span class="p">.</span><span class="n">WriteLine</span><span class="p">(</span><span class="n">parsed</span> <span class="p">==</span> <span class="n">id</span><span class="p">);</span>              <span class="c1">// True</span>
+</span></span><span class="line"><span class="cl">
+</span></span><span class="line"><span class="cl"><span class="n">Console</span><span class="p">.</span><span class="n">WriteLine</span><span class="p">(</span><span class="n">LineId</span><span class="p">.</span><span class="n">Empty</span><span class="p">.</span><span class="n">IsEmpty</span><span class="p">);</span>      <span class="c1">// True</span>
+</span></span></code></pre></div><p><code>Guid</code> and <code>Ulid</code> IDs also get <code>New()</code>. For <code>Guid</code> that is <code>Guid.CreateVersion7()</code> (time-ordered) on .NET 9 and later and <code>Guid.NewGuid()</code> (random) on .NET 8, and for a <code>ByteAether.Ulid.Ulid</code> it is <code>Ulid.New()</code>:</p>
+<div class="highlight"><pre tabindex="0" class="chroma"><code class="language-csharp" data-lang="csharp"><span class="line"><span class="cl"><span class="kt">var</span> <span class="n">order</span> <span class="p">=</span> <span class="n">OrderId</span><span class="p">.</span><span class="n">New</span><span class="p">();</span>
+</span></span></code></pre></div><p>That target-dependent default has a sharp edge: the same code produces different kinds of GUIDs depending on the framework you compile for. There is a switch for it: <code>[assembly: IdGuidGeneration(IdGuidKind.Version4)]</code> gives you <code>Guid.NewGuid()</code> on every target framework, and <code>IdGuidKind.Auto</code> remains the default. <code>Ulid</code> IDs are not affected.</p>
+<p>The supported backing types are <code>string</code>, <code>byte</code>, <code>sbyte</code>, <code>short</code>, <code>ushort</code>, <code>int</code>, <code>uint</code>, <code>long</code>, <code>ulong</code>, <code>System.Guid</code> and <code>ByteAether.Ulid.Ulid</code>: eleven, and no twelfth. A <code>Ulid</code> ID needs a reference to the <code>ByteAether.Ulid</code> package in your project. Anything else is rejected at compile time, and no code is generated for it:</p>
+<div class="highlight"><pre tabindex="0" class="chroma"><code class="language-csharp" data-lang="csharp"><span class="line"><span class="cl"><span class="na">[Id&lt;decimal&gt;]</span>   <span class="c1">// NEID0010: backing type is not supported</span>
+</span></span><span class="line"><span class="cl"><span class="kd">public</span> <span class="kd">partial</span> <span class="k">struct</span> <span class="nc">PriceId</span><span class="p">;</span>
+</span></span></code></pre></div><p>The list is closed on purpose: no template system, no custom backing types. If your identifier is a composite key, a <code>decimal</code> or a type of your own, NEID0010 tells you so at the declaration, and you need a different library (see the comparison below). My opinion on why a closed list is the better trade is that every backing type gets its own tested generated code, and there is no template language to learn.</p>
+
+
+
+
+<h2 id="design-decisions-that-are-opinions"><a href="/posts/strongly-typed-ids-1-primitive-obsession/#design-decisions-that-are-opinions" title="Design decisions that are opinions">Design decisions that are opinions</a></h2>
+<p>A generator is a bundle of decisions. Some of ours are forced by the platform, most are not, and I would rather you see them as opinions you can disagree with. The first one is that an ID is always a <code>struct</code>, never a class and never a record. The analyzer reports <code>class</code>, <code>record</code>, <code>record struct</code>, <code>interface</code> and <code>ref struct</code> as <a href="https://github.com/dailydevops/ids/blob/main/docs/rules/usage/neid0002.md" target="_blank" rel="noopener external noreferrer">NEID0002</a>. An identifier is a value, and a struct that wraps one value has the same size as that value, whereas a class would add an allocation and a null case to every identifier in the system. The price is that if you want a value object with behavior beyond an identifier, this is the wrong tool (more on that below).</p>
+<p>Choosing a struct has a consequence we could not avoid: <code>default(OrderId)</code> exists whether we like it or not. We decided to give it a meaning instead of fighting it, so <code>default</code> equals <code>OrderId.Empty</code>, and <code>IsEmpty</code> tests for it. A new array of IDs and an uninitialized field both land on a state you can check (deserialization is stricter: a JSON <code>null</code> read into a non-nullable ID throws). Vogen takes the opposite position, and it is a defensible one. A <code>default</code> Vogen value is an analyzer error, and reading <code>Value</code> on an uninitialized instance throws. By default that costs an extra <code>_isInitialized</code> field on the struct (the documented <code>VOGEN_NO_VALIDATION</code> switch removes the initialization check), but if your domain says &ldquo;an ID without a value must never exist&rdquo;, Vogen enforces that harder than we do.</p>
+<p>We still do not want you to produce empty IDs by accident, and that is what <a href="https://github.com/dailydevops/ids/blob/main/docs/rules/usage/neid0006.md" target="_blank" rel="noopener external noreferrer">NEID0006</a> is for. It is a warning on <code>default</code>, <code>default(TId)</code> and the parameterless <code>new TId()</code>, so the empty state is real, it has a name, and the analyzer pushes you to say it out loud:</p>
+<div class="highlight"><pre tabindex="0" class="chroma"><code class="language-csharp" data-lang="csharp"><span class="line"><span class="cl"><span class="n">OrderId</span> <span class="n">id</span> <span class="p">=</span> <span class="k">new</span> <span class="n">OrderId</span><span class="p">();</span>      <span class="c1">// NEID0006: warning</span>
+</span></span><span class="line"><span class="cl"><span class="n">OrderId</span> <span class="n">none</span> <span class="p">=</span> <span class="n">OrderId</span><span class="p">.</span><span class="n">Empty</span><span class="p">;</span>    <span class="c1">// intent stated, no warning</span>
+</span></span></code></pre></div><p>The same reasoning drives the conversions. The generator emits explicit conversions to and from the raw type and no implicit ones, because an implicit conversion from <code>Guid</code> to <code>OrderId</code> would silently undo the whole point: <code>GetOrder(someGuid, otherGuid)</code> would compile again.</p>
+<div class="highlight"><pre tabindex="0" class="chroma"><code class="language-csharp" data-lang="csharp"><span class="line"><span class="cl"><span class="kt">var</span> <span class="n">raw</span> <span class="p">=</span> <span class="p">(</span><span class="n">Guid</span><span class="p">)</span><span class="n">orderId</span><span class="p">;</span>
+</span></span><span class="line"><span class="cl"><span class="kt">var</span> <span class="n">typed</span> <span class="p">=</span> <span class="p">(</span><span class="n">OrderId</span><span class="p">)</span><span class="n">raw</span><span class="p">;</span>
+</span></span></code></pre></div><p>There is a limit, though: <code>(OrderId)customerId.Value</code> compiles. The type system stops accidents, not decisions. A cast is a visible, greppable, reviewable decision, and that is the level of protection I am after. Vogen offers opt-in implicit casts (<code>CastOperator.Implicit</code>), so if you want that convenience, you can have it there.</p>
+<p>Validation is opt-in: you write a private method, and the generator calls it wherever a value enters.</p>
+<div class="highlight"><pre tabindex="0" class="chroma"><code class="language-csharp" data-lang="csharp"><span class="line"><span class="cl"><span class="na">[Id&lt;int&gt;]</span>
+</span></span><span class="line"><span class="cl"><span class="kd">public</span> <span class="kd">partial</span> <span class="k">struct</span> <span class="nc">LineId</span>
+</span></span><span class="line"><span class="cl"><span class="p">{</span>
+</span></span><span class="line"><span class="cl">    <span class="kd">private</span> <span class="kd">static</span> <span class="kt">string?</span> <span class="n">Validate</span><span class="p">(</span><span class="kt">int</span> <span class="k">value</span><span class="p">)</span> <span class="p">=&gt;</span>
+</span></span><span class="line"><span class="cl">        <span class="k">value</span> <span class="p">&gt;</span> <span class="m">0</span> <span class="p">?</span> <span class="kc">null</span> <span class="p">:</span> <span class="s">&#34;A line ID must be greater than 0.&#34;</span><span class="p">;</span>
+</span></span><span class="line"><span class="cl"><span class="p">}</span>
+</span></span></code></pre></div><p>The constructor and the explicit conversion then throw an <code>ArgumentException</code> with that message, <code>Parse</code> throws a <code>FormatException</code>, and a generated <code>TryCreate</code> returns <code>false</code> and hands you the text. A second method, <code>NormalizeInput</code>, runs first and brings a value into one form, for example trimmed and in upper case, and <code>[IdInstance(&quot;Unspecified&quot;, -1)]</code> declares a well-known value that stays valid even if <code>Validate</code> would reject it. There is a deliberate gap: values that EF Core or Dapper read from the database are not checked, and neither are <code>default</code> and <code>Empty</code>. One reason in the README is that EF Core creates temporary negative keys for database-generated integer IDs, which the rule above would reject. Vogen does validate on an EF Core read, so if stored data must pass the rule, that is a reason to pick it. One check needs no method: the constructor of a <code>string</code> ID rejects <code>null</code>, while the <code>default</code> of a string ID has <code>Value == null</code>, which is why you test <code>IsEmpty</code> instead of comparing the value.</p>
+<p>When the generated default is wrong for you, your members win. If you declare a member in the partial struct, the generator does not emit its own version, and everything you do not declare is still generated:</p>
+<div class="highlight"><pre tabindex="0" class="chroma"><code class="language-csharp" data-lang="csharp"><span class="line"><span class="cl"><span class="na">[Id&lt;int&gt;]</span>
+</span></span><span class="line"><span class="cl"><span class="kd">public</span> <span class="kd">partial</span> <span class="k">struct</span> <span class="nc">LineId</span>
+</span></span><span class="line"><span class="cl"><span class="p">{</span>
+</span></span><span class="line"><span class="cl">    <span class="kd">public</span> <span class="kd">override</span> <span class="kt">string</span> <span class="n">ToString</span><span class="p">()</span> <span class="p">=&gt;</span> <span class="s">$&#34;LINE-{Value}&#34;</span><span class="p">;</span>
+</span></span><span class="line"><span class="cl"><span class="p">}</span>
+</span></span></code></pre></div><p>Methods and constructors are matched by name and parameter types, conversion operators by parameter and return type, and fields, properties and nested types by name. A different signature is an overload and is added next to the generated one. That is the escape hatch for the cases where the default is wrong, without a template language.</p>
+<p>There is a catch that I would rather you read here than discover in a coverage report. The generator puts <code>[GeneratedCode]</code> and <code>[ExcludeFromCodeCoverage]</code> once on the type declaration, and an attribute on one part of a partial type applies to the whole type, so the members you write in that struct count as generated code too. Analyzers that skip generated code and coverage tools may ignore your <code>ToString</code> above. The package README says so and recommends keeping logic that must stay analyzed and covered in a separate type.</p>
+<p>The last decision is that there is no runtime dependency. The package contains no runtime assembly, and the marker attributes (<code>[Id&lt;T&gt;]</code> and the <code>IdSupport*</code> family) are emitted into your project as <code>internal</code> types marked with <code>EmbeddedAttribute</code>. Together with <code>PrivateAssets=&quot;all&quot;</code>, the package leaves no trace in the dependency graph of a library you ship to others, which for a library author matters more than it sounds.</p>
+
+
+
+
+<h2 id="the-analyzer-declaration-mistakes-become-build-errors"><a href="/posts/strongly-typed-ids-1-primitive-obsession/#the-analyzer-declaration-mistakes-become-build-errors" title="The analyzer: declaration mistakes become build errors">The analyzer: declaration mistakes become build errors</a></h2>
+<p>A generator that fails silently is worse than no generator, which is why NetEvolve.Ids ships with 17 analyzer rules, and three of them show the idea. <a href="https://github.com/dailydevops/ids/blob/main/docs/rules/usage/neid0001.md" target="_blank" rel="noopener external noreferrer">NEID0001</a> (error) fires when the type is not <code>partial</code>, because the generator cannot add members:</p>
+<div class="highlight"><pre tabindex="0" class="chroma"><code class="language-csharp" data-lang="csharp"><span class="line"><span class="cl"><span class="na">[Id&lt;int&gt;]</span>
+</span></span><span class="line"><span class="cl"><span class="kd">public</span> <span class="k">struct</span> <span class="nc">LineId</span><span class="p">;</span>   <span class="c1">// NEID0001: ID type must be partial</span>
+</span></span></code></pre></div><p><a href="https://github.com/dailydevops/ids/blob/main/docs/rules/usage/neid0010.md" target="_blank" rel="noopener external noreferrer">NEID0010</a> (error) reports the unsupported backing type on the type argument itself, and no code is generated for that ID. The third is NEID0006, the <code>default</code> warning from above. Ten of the 17 rules come with a code fix, NEID0001 and NEID0006 among them, and <code>dotnet format analyzers</code> can apply the one for NEID0006 to a whole solution. StronglyTypedId and Vogen ship code fixes too, and Vogen is still ahead on the count with 35 rules.</p>
+
+
+
+
+<h2 id="comparison-with-stronglytypedid-and-vogen"><a href="/posts/strongly-typed-ids-1-primitive-obsession/#comparison-with-stronglytypedid-and-vogen" title="Comparison with StronglyTypedId and Vogen">Comparison with StronglyTypedId and Vogen</a></h2>
+<p><a href="https://github.com/andrewlock/StronglyTypedId" target="_blank" rel="noopener external noreferrer">StronglyTypedId</a> by Andrew Lock and <a href="https://github.com/SteveDunn/Vogen" target="_blank" rel="noopener external noreferrer">Vogen</a> by Steve Dunn solve the same problem, and both are good. What follows comes from our own <a href="https://github.com/dailydevops/ids/blob/b07442a9082f5cbf1a9966a010b9d499a65ac4bb/docs/comparison.md" target="_blank" rel="noopener external noreferrer">comparison document</a>. It read StronglyTypedId 1.0.0-beta08 (from 2024, the version its README installs) and Vogen 8.0.7 on 2026-12-08. The counts I quote for our side (11 backing types, 17 analyzer rules) are those of the 0.49.11 package. It is our reading, so check the current versions before you rely on a detail.</p>
+<p>The declarations already show the different philosophies: <code>[Id&lt;int&gt;]</code> for us, <code>[StronglyTypedId(Template.Int)]</code> for StronglyTypedId and <code>[ValueObject&lt;int&gt;]</code> for Vogen. Vogen is the broadest. It wraps any type, as a struct, class or record, and next to validation, normalization and pre-set instances, which we offer as well, it brings <code>IConvertible</code> and 35 analyzer rules. It also covers MongoDB BSON, LinqToDB, ServiceStack.Text and XML, where we have nothing and where we could not verify StronglyTypedId. Its consuming projects can target anything with C# 6 or later, and it ships <code>Vogen.SharedTypes.dll</code> at 18 KB as a runtime assembly. We could not verify its minimum SDK.</p>
+<p>StronglyTypedId sits in the middle. It has four built-in backing types and more by template, and the templates are also how you generate custom code and replace a generated member. Like us it generates structs, keeps <code>string</code> from taking <code>null</code>, allows <code>default</code>, offers no implicit conversions and has no <code>IConvertible</code>. It has 4 analyzer rules and code fixes, its consuming projects can target anything, it needs .NET SDK 7 at minimum, and its runtime assembly is optional and can be excluded. We, in contrast, have 11 backing types, require .NET 8+ and C# 11+ in the consuming project and .NET SDK 8, and ship no runtime assembly at all. Our integrations (EF Core, System.Text.Json, OpenAPI, Dapper and others) are detected from your project references, which neither of the other two does. That is a topic of its own.</p>
+<p>So the choice follows what you need. NetEvolve.Ids fits IDs of the supported backing types in .NET 8+ projects, with several integrations picked up from the references. StronglyTypedId fits when you need custom generated code or custom backing types through templates, or when your projects target something older than .NET 8, and an older target framework alone settles it, because we do not compile there. Vogen fits classes or records, rules that must also hold for stored data, or wrapped types that are not identifiers: a <code>Money</code> or an <code>EmailAddress</code> does not belong in an ID generator.</p>
+
+
+
+
+<h2 id="requirements-and-limits"><a href="/posts/strongly-typed-ids-1-primitive-obsession/#requirements-and-limits" title="Requirements and limits">Requirements and limits</a></h2>
+<p>Read this before you add the package, not after. The package needs .NET SDK 8 or higher. It contains seven builds of the generator, from Roslyn 4.4 to 5.6, and the SDK loads the highest one its compiler supports. Consuming projects must target .NET 8 or later, since the generated types implement <code>IUtf8SpanFormattable</code> and <code>IUtf8SpanParsable&lt;T&gt;</code>, so .NET Standard 2.0 and .NET Framework do not compile. The generated code also needs C# 11 or later, because of the static abstract interface members behind <code>IParsable&lt;T&gt;</code>. The <code>partial struct X;</code> form used in this post needs C# 12, and with C# 11 you write <code>partial struct X { }</code>; the default language version of a .NET 8 project is C# 12.</p>
+<p>On testing, the full suites run on .NET 10 and .NET 11. For .NET 8 and .NET 9, the packed package is installed with the matching SDK, and a small program with <code>int</code>, <code>Guid</code> and <code>string</code> IDs is built and run. That is a smoke test, not the full suite. Finally, this is version 0.x. The latest release at the time of writing is 0.49.11 (2026-12-27), and the API surface is small and the generated members follow the .NET interfaces, but 0.x means we reserve the right to change things.</p>
+
+
+
+
+<h2 id="where-to-start"><a href="/posts/strongly-typed-ids-1-primitive-obsession/#where-to-start" title="Where to start">Where to start</a></h2>
+<p>Do not convert every identifier in a codebase on day one. Take the one pair that already caused a bug, or the one method with three <code>Guid</code> parameters, and introduce <code>OrderId</code> and <code>CustomerId</code> there. Let the compiler show you every call site that was quietly wrong, and decide afterwards whether the pattern earns its place.</p>
+
+
+
+
+<h2 id="what-this-part-settles"><a href="/posts/strongly-typed-ids-1-primitive-obsession/#what-this-part-settles" title="What this part settles">What this part settles</a></h2>
+<p>The first promise holds, within a limit: the swapped <code>GetOrder(orderId, customerId)</code> no longer compiles, and getting around it takes an explicit conversion, visible and reviewable. When you pick a library, pick by what you need: custom types and templates point to StronglyTypedId, value objects beyond identifiers point to Vogen, and a closed set of identifier types with detected integrations points to us. What stays open is the price. Does a generated ID type cost anything when the code runs, or is &ldquo;zero overhead&rdquo; a slogan?</p>
+]]></content:encoded>
+      <enclosure url="https://daily-devops.net/images/netevolve.png" type="image/png" length="0"/>
+      <media:content url="https://daily-devops.net/images/netevolve.png" medium="image"/>
+      <category>dotnet</category>
+      <category>csharp</category>
+      <category>sourcegenerators</category>
+      <category>analyzers</category>
+      <category>netevolve</category>
+      <category>opensource</category>
+    </item>
     <item>
       <guid isPermaLink="true">https://daily-devops.net/posts/dotnet-async-evolution-3-runtime-async/</guid>
       <link>https://daily-devops.net/posts/dotnet-async-evolution-3-runtime-async/</link>
@@ -11820,252 +11959,6 @@ Team enabled TDE on new databases but missed enabling on restored databases. Com
       <category>compliance</category>
       <category>infrastructure-as-code</category>
       <category>bicep</category>
-    </item>
-    <item>
-      <guid isPermaLink="true">https://daily-devops.net/posts/error-handling-security-information-disclosure/</guid>
-      <link>https://daily-devops.net/posts/error-handling-security-information-disclosure/</link>
-      <title>Your Stack Traces Are Love Letters to Attackers</title>
-      <pubDate>Thu, 12 Mar 2026 17:00:00 +0100</pubDate>
-      <dc:creator>Martin Stühmer</dc:creator>
-      <description>Your exception handler returns detailed stack traces to be “helpful.” Congratulations, you’ve just handed attackers your internal file paths, database technology, and architecture details. This guide shows how to implement error handling that satisfies security audits: comprehensive internal logging paired with generic client responses, correlation IDs for support, and environment-aware middleware.</description>
-      <content:encoded><![CDATA[<p>Exception stack traces in production API responses. Database connection strings leaked through error messages. Internal file paths revealed to unauthenticated clients. These aren&rsquo;t hypothetical scenarios. They show up in nearly every security assessment I conduct on .NET applications, and they&rsquo;re textbook ISO/IEC 27001 violations.</p>
-<p>What makes this frustrating? Error handling sits in a blind spot for most teams. Developers invest real effort catching exceptions, returning &ldquo;helpful&rdquo; messages, configuring logging frameworks, building dashboards. All with good intentions. Yet that same exception handling strategy often violates security controls mandated by ISO 27001. The irony: being &ldquo;helpful&rdquo; to API consumers means being equally helpful to attackers.</p>
-
-
-
-
-<h2 id="the-iso-27001-perspective-on-error-messages"><a href="/posts/error-handling-security-information-disclosure/#the-iso-27001-perspective-on-error-messages" title="The ISO 27001 Perspective on Error Messages">The ISO 27001 Perspective on Error Messages</a></h2>
-<p>You won&rsquo;t find a control titled &ldquo;Don&rsquo;t leak stack traces&rdquo; in ISO/IEC 27001. The requirements are subtler and more encompassing. Three controls directly govern how your .NET applications should handle errors:</p>
-<p><strong>Control A.12.4.1 (Event Logging)</strong> requires logging security events for detection and investigation. Exception details belong in logs accessible to your operations team, not in HTTP responses returned to potentially malicious clients. This distinction matters more than most teams realize: logs are protected internal records, while HTTP responses cross trust boundaries.</p>
-
-
-
-
-<h3 id="environment-separation-is-non-negotiable"><a href="/posts/error-handling-security-information-disclosure/#environment-separation-is-non-negotiable" title="Environment Separation Is Non-Negotiable">Environment Separation Is Non-Negotiable</a></h3>
-<p><strong>Control A.14.2.6 (Secure Development Environment)</strong> mandates separating development, testing, and production environments with different security configurations. That detailed stack trace in your development environment? Perfectly fine. The same behavior in production? Compliance violation. Environment-specific error handling isn&rsquo;t a nice-to-have. It&rsquo;s a requirement.</p>
-
-
-
-
-<h3 id="stack-traces-as-intellectual-property-leaks"><a href="/posts/error-handling-security-information-disclosure/#stack-traces-as-intellectual-property-leaks" title="Stack Traces As Intellectual Property Leaks">Stack Traces As Intellectual Property Leaks</a></h3>
-<p><strong>Control A.18.1.2 (Intellectual Property Rights)</strong> addresses protection of organizational knowledge. Source code file paths, internal architecture details, and technology stack versions revealed through exception messages constitute intellectual property disclosure. An attacker learning that <code>OrderProcessingService.cs</code> line 347 threw a <code>NullReferenceException</code> now has architectural intelligence that aids further attacks.</p>
-<p>These controls don&rsquo;t prohibit exceptions. They require deliberate separation between what gets logged internally and what gets returned externally. Your ASP.NET Core implementation determines compliance.</p>
-
-
-
-
-<h2 id="fatal-pattern-the-helpful-exception"><a href="/posts/error-handling-security-information-disclosure/#fatal-pattern-the-helpful-exception" title="Fatal Pattern: The Helpful Exception">Fatal Pattern: The Helpful Exception</a></h2>
-<p>This pattern appears in countless production APIs. It looks like proper error handling. It feels like you&rsquo;re being helpful. It violates all three ISO 27001 controls:</p>
-<div class="highlight"><pre tabindex="0" class="chroma"><code class="language-csharp" data-lang="csharp"><span class="line"><span class="cl"><span class="c1">// Fatal: Detailed exception information returned directly to clients</span>
-</span></span><span class="line"><span class="cl"><span class="na">[HttpPost]</span>
-</span></span><span class="line"><span class="cl"><span class="kd">public</span> <span class="kd">async</span> <span class="n">Task</span><span class="p">&lt;</span><span class="n">ActionResult</span><span class="p">&lt;</span><span class="n">OrderResponse</span><span class="p">&gt;&gt;</span> <span class="n">CreateOrder</span><span class="p">(</span><span class="n">CreateOrderRequest</span> <span class="n">request</span><span class="p">)</span>
-</span></span><span class="line"><span class="cl"><span class="p">{</span>
-</span></span><span class="line"><span class="cl">    <span class="k">try</span>
-</span></span><span class="line"><span class="cl">    <span class="p">{</span>
-</span></span><span class="line"><span class="cl">        <span class="kt">var</span> <span class="n">order</span> <span class="p">=</span> <span class="k">await</span> <span class="n">_orderService</span><span class="p">.</span><span class="n">CreateOrderAsync</span><span class="p">(</span><span class="n">request</span><span class="p">);</span>
-</span></span><span class="line"><span class="cl">        <span class="k">return</span> <span class="n">Ok</span><span class="p">(</span><span class="n">order</span><span class="p">);</span>
-</span></span><span class="line"><span class="cl">    <span class="p">}</span>
-</span></span><span class="line"><span class="cl">    <span class="k">catch</span> <span class="p">(</span><span class="n">Exception</span> <span class="n">ex</span><span class="p">)</span>
-</span></span><span class="line"><span class="cl">    <span class="p">{</span>
-</span></span><span class="line"><span class="cl">        <span class="c1">// Fatal: Returning full exception details to client</span>
-</span></span><span class="line"><span class="cl">        <span class="k">return</span> <span class="n">BadRequest</span><span class="p">(</span><span class="k">new</span> 
-</span></span><span class="line"><span class="cl">        <span class="p">{</span> 
-</span></span><span class="line"><span class="cl">            <span class="n">error</span> <span class="p">=</span> <span class="n">ex</span><span class="p">.</span><span class="n">Message</span><span class="p">,</span>
-</span></span><span class="line"><span class="cl">            <span class="n">stackTrace</span> <span class="p">=</span> <span class="n">ex</span><span class="p">.</span><span class="n">StackTrace</span><span class="p">,</span>
-</span></span><span class="line"><span class="cl">            <span class="n">innerException</span> <span class="p">=</span> <span class="n">ex</span><span class="p">.</span><span class="n">InnerException</span><span class="p">?.</span><span class="n">Message</span>
-</span></span><span class="line"><span class="cl">        <span class="p">});</span>
-</span></span><span class="line"><span class="cl">    <span class="p">}</span>
-</span></span><span class="line"><span class="cl"><span class="p">}</span>
-</span></span></code></pre></div><p>When this code encounters a database connectivity issue, the HTTP response includes:</p>
-<div class="highlight"><pre tabindex="0" class="chroma"><code class="language-json" data-lang="json"><span class="line"><span class="cl"><span class="p">{</span>
-</span></span><span class="line"><span class="cl">  <span class="nt">&#34;error&#34;</span><span class="p">:</span> <span class="s2">&#34;A network-related error occurred establishing a connection to SQL Server...&#34;</span><span class="p">,</span>
-</span></span><span class="line"><span class="cl">  <span class="nt">&#34;stackTrace&#34;</span><span class="p">:</span> <span class="s2">&#34;at OrderService.CreateOrderAsync() in C:\\Projects\\ECommerce\\Services\\OrderService.cs:line 127&#34;</span>
-</span></span><span class="line"><span class="cl"><span class="p">}</span>
-</span></span></code></pre></div><p>This response violates all three ISO controls. No structured logging occurred (A.12.4.1). Production behaves identically to development (A.14.2.6). Internal file paths and technology stack details are fully exposed (A.18.1.2).</p>
-
-
-
-
-<h3 id="what-an-attacker-learns-from-this-response"><a href="/posts/error-handling-security-information-disclosure/#what-an-attacker-learns-from-this-response" title="What An Attacker Learns From This Response">What An Attacker Learns From This Response</a></h3>
-<p>An attacker now knows the application uses SQL Server, the internal project structure, exact file paths, and line numbers. Equally problematic: no correlation ID was generated, no security event was logged, and no alert triggered when hundreds of these errors originate from the same source IP.</p>
-
-
-
-
-<h2 id="fatal-pattern-the-model-validation-leak"><a href="/posts/error-handling-security-information-disclosure/#fatal-pattern-the-model-validation-leak" title="Fatal Pattern: The Model Validation Leak">Fatal Pattern: The Model Validation Leak</a></h2>
-<p>Model validation errors fly under the radar more often than exception handling. They seem harmless, just input validation feedback. But they can expose your internal data model:</p>
-<div class="highlight"><pre tabindex="0" class="chroma"><code class="language-csharp" data-lang="csharp"><span class="line"><span class="cl"><span class="c1">// Fatal: Detailed validation errors exposing schema structure</span>
-</span></span><span class="line"><span class="cl"><span class="kd">public</span> <span class="k">class</span> <span class="nc">CreateOrderRequest</span>
-</span></span><span class="line"><span class="cl"><span class="p">{</span>
-</span></span><span class="line"><span class="cl"><span class="na">    [Required]</span>
-</span></span><span class="line"><span class="cl"><span class="na">    [CreditCard]</span>
-</span></span><span class="line"><span class="cl">    <span class="kd">public</span> <span class="kt">string</span> <span class="n">PaymentToken</span> <span class="p">{</span> <span class="k">get</span><span class="p">;</span> <span class="k">set</span><span class="p">;</span> <span class="p">}</span>
-</span></span><span class="line"><span class="cl"><span class="na">    
-</span></span></span><span class="line"><span class="cl"><span class="na">    [Required]</span>
-</span></span><span class="line"><span class="cl">    <span class="kd">public</span> <span class="kt">string</span> <span class="n">InternalProcessingCode</span> <span class="p">{</span> <span class="k">get</span><span class="p">;</span> <span class="k">set</span><span class="p">;</span> <span class="p">}</span>  <span class="c1">// Internal field!</span>
-</span></span><span class="line"><span class="cl"><span class="p">}</span>
-</span></span><span class="line"><span class="cl"><span class="na">
-</span></span></span><span class="line"><span class="cl"><span class="na">[HttpPost]</span>
-</span></span><span class="line"><span class="cl"><span class="kd">public</span> <span class="n">ActionResult</span><span class="p">&lt;</span><span class="n">OrderResponse</span><span class="p">&gt;</span> <span class="n">CreateOrder</span><span class="p">(</span><span class="n">CreateOrderRequest</span> <span class="n">request</span><span class="p">)</span>
-</span></span><span class="line"><span class="cl"><span class="p">{</span>
-</span></span><span class="line"><span class="cl">    <span class="k">if</span> <span class="p">(!</span><span class="n">ModelState</span><span class="p">.</span><span class="n">IsValid</span><span class="p">)</span>
-</span></span><span class="line"><span class="cl">    <span class="p">{</span>
-</span></span><span class="line"><span class="cl">        <span class="k">return</span> <span class="n">BadRequest</span><span class="p">(</span><span class="n">ModelState</span><span class="p">);</span>  <span class="c1">// Fatal: Exposes all fields</span>
-</span></span><span class="line"><span class="cl">    <span class="p">}</span>
-</span></span><span class="line"><span class="cl">    <span class="k">return</span> <span class="n">Ok</span><span class="p">(</span><span class="k">new</span> <span class="n">OrderResponse</span><span class="p">());</span>
-</span></span><span class="line"><span class="cl"><span class="p">}</span>
-</span></span></code></pre></div><p>When a client submits an invalid request, ASP.NET Core&rsquo;s default behavior returns:</p>
-<div class="highlight"><pre tabindex="0" class="chroma"><code class="language-json" data-lang="json"><span class="line"><span class="cl"><span class="p">{</span>
-</span></span><span class="line"><span class="cl">  <span class="nt">&#34;errors&#34;</span><span class="p">:</span> <span class="p">{</span>
-</span></span><span class="line"><span class="cl">    <span class="nt">&#34;PaymentToken&#34;</span><span class="p">:</span> <span class="p">[</span><span class="s2">&#34;The PaymentToken field is not a valid credit card number.&#34;</span><span class="p">],</span>
-</span></span><span class="line"><span class="cl">    <span class="nt">&#34;InternalProcessingCode&#34;</span><span class="p">:</span> <span class="p">[</span><span class="s2">&#34;The InternalProcessingCode field is required.&#34;</span><span class="p">]</span>
-</span></span><span class="line"><span class="cl">  <span class="p">}</span>
-</span></span><span class="line"><span class="cl"><span class="p">}</span>
-</span></span></code></pre></div><p>The client now knows that an <code>InternalProcessingCode</code> field exists, even though it wasn&rsquo;t documented in public API specs. This constitutes schema disclosure, revealing internal data model details beyond the public API contract. ISO 27001 Control A.18.1.2 applies here as much as to source code paths.</p>
-
-
-
-
-<h2 id="correct-pattern-exception-middleware-with-environment-awareness"><a href="/posts/error-handling-security-information-disclosure/#correct-pattern-exception-middleware-with-environment-awareness" title="Correct Pattern: Exception Middleware with Environment Awareness">Correct Pattern: Exception Middleware with Environment Awareness</a></h2>
-<p>The fix centralizes exception management in middleware. Log everything internally, return nothing sensitive externally, and adapt behavior based on environment:</p>
-<div class="highlight"><pre tabindex="0" class="chroma"><code class="language-csharp" data-lang="csharp"><span class="line"><span class="cl"><span class="kd">public</span> <span class="k">class</span> <span class="nc">SecureExceptionMiddleware</span><span class="p">(</span><span class="n">RequestDelegate</span> <span class="n">next</span><span class="p">,</span> <span class="n">ILogger</span><span class="p">&lt;</span><span class="n">SecureExceptionMiddleware</span><span class="p">&gt;</span> <span class="n">logger</span><span class="p">,</span> <span class="n">IHostEnvironment</span> <span class="n">environment</span><span class="p">)</span>
-</span></span><span class="line"><span class="cl"><span class="p">{</span>
-</span></span><span class="line"><span class="cl">    <span class="kd">public</span> <span class="kd">async</span> <span class="n">Task</span> <span class="n">InvokeAsync</span><span class="p">(</span><span class="n">HttpContext</span> <span class="n">context</span><span class="p">)</span>
-</span></span><span class="line"><span class="cl">    <span class="p">{</span>
-</span></span><span class="line"><span class="cl">        <span class="k">try</span> <span class="p">{</span> <span class="k">await</span> <span class="n">next</span><span class="p">(</span><span class="n">context</span><span class="p">);</span> <span class="p">}</span>
-</span></span><span class="line"><span class="cl">        <span class="k">catch</span> <span class="p">(</span><span class="n">Exception</span> <span class="n">ex</span><span class="p">)</span> <span class="p">{</span> <span class="k">await</span> <span class="n">HandleExceptionAsync</span><span class="p">(</span><span class="n">context</span><span class="p">,</span> <span class="n">ex</span><span class="p">);</span> <span class="p">}</span>
-</span></span><span class="line"><span class="cl">    <span class="p">}</span>
-</span></span><span class="line"><span class="cl">
-</span></span><span class="line"><span class="cl">    <span class="kd">private</span> <span class="kd">async</span> <span class="n">Task</span> <span class="n">HandleExceptionAsync</span><span class="p">(</span><span class="n">HttpContext</span> <span class="n">context</span><span class="p">,</span> <span class="n">Exception</span> <span class="n">exception</span><span class="p">)</span>
-</span></span><span class="line"><span class="cl">    <span class="p">{</span>
-</span></span><span class="line"><span class="cl">        <span class="kt">var</span> <span class="n">correlationId</span> <span class="p">=</span> <span class="n">Activity</span><span class="p">.</span><span class="n">Current</span><span class="p">?.</span><span class="n">Id</span> <span class="p">??</span> <span class="n">context</span><span class="p">.</span><span class="n">TraceIdentifier</span><span class="p">;</span>
-</span></span><span class="line"><span class="cl">
-</span></span><span class="line"><span class="cl">        <span class="c1">// Log full details internally</span>
-</span></span><span class="line"><span class="cl">        <span class="n">logger</span><span class="p">.</span><span class="n">LogError</span><span class="p">(</span><span class="n">exception</span><span class="p">,</span> <span class="s">&#34;CorrelationId: {CorrelationId}, Path: {Path}&#34;</span><span class="p">,</span>
-</span></span><span class="line"><span class="cl">            <span class="n">correlationId</span><span class="p">,</span> <span class="n">context</span><span class="p">.</span><span class="n">Request</span><span class="p">.</span><span class="n">Path</span><span class="p">);</span>
-</span></span><span class="line"><span class="cl">
-</span></span><span class="line"><span class="cl">        <span class="n">context</span><span class="p">.</span><span class="n">Response</span><span class="p">.</span><span class="n">ContentType</span> <span class="p">=</span> <span class="s">&#34;application/problem+json&#34;</span><span class="p">;</span>
-</span></span><span class="line"><span class="cl">        <span class="n">context</span><span class="p">.</span><span class="n">Response</span><span class="p">.</span><span class="n">StatusCode</span> <span class="p">=</span> <span class="m">500</span><span class="p">;</span>
-</span></span><span class="line"><span class="cl">
-</span></span><span class="line"><span class="cl">        <span class="kt">var</span> <span class="n">problemDetails</span> <span class="p">=</span> <span class="k">new</span> <span class="n">ProblemDetails</span>
-</span></span><span class="line"><span class="cl">        <span class="p">{</span>
-</span></span><span class="line"><span class="cl">            <span class="n">Type</span> <span class="p">=</span> <span class="s">&#34;https://httpstatuses.com/500&#34;</span><span class="p">,</span>
-</span></span><span class="line"><span class="cl">            <span class="n">Title</span> <span class="p">=</span> <span class="s">&#34;Internal Server Error&#34;</span><span class="p">,</span>
-</span></span><span class="line"><span class="cl">            <span class="n">Status</span> <span class="p">=</span> <span class="m">500</span><span class="p">,</span>
-</span></span><span class="line"><span class="cl">            <span class="n">Extensions</span> <span class="p">=</span> <span class="p">{</span> <span class="p">[</span><span class="s">&#34;correlationId&#34;</span><span class="p">]</span> <span class="p">=</span> <span class="n">correlationId</span> <span class="p">}</span>
-</span></span><span class="line"><span class="cl">        <span class="p">};</span>
-</span></span><span class="line"><span class="cl">
-</span></span><span class="line"><span class="cl">        <span class="c1">// Environment-aware detail level</span>
-</span></span><span class="line"><span class="cl">        <span class="n">problemDetails</span><span class="p">.</span><span class="n">Detail</span> <span class="p">=</span> <span class="n">environment</span><span class="p">.</span><span class="n">IsDevelopment</span><span class="p">()</span>
-</span></span><span class="line"><span class="cl">            <span class="p">?</span> <span class="n">exception</span><span class="p">.</span><span class="n">Message</span>
-</span></span><span class="line"><span class="cl">            <span class="p">:</span> <span class="s">$&#34;Reference correlation ID {correlationId} when contacting support.&#34;</span><span class="p">;</span>
-</span></span><span class="line"><span class="cl">
-</span></span><span class="line"><span class="cl">        <span class="k">await</span> <span class="n">context</span><span class="p">.</span><span class="n">Response</span><span class="p">.</span><span class="n">WriteAsJsonAsync</span><span class="p">(</span><span class="n">problemDetails</span><span class="p">);</span>
-</span></span><span class="line"><span class="cl">    <span class="p">}</span>
-</span></span><span class="line"><span class="cl"><span class="p">}</span>
-</span></span></code></pre></div>
-
-
-
-<h3 id="wiring-the-middleware-into-the-pipeline"><a href="/posts/error-handling-security-information-disclosure/#wiring-the-middleware-into-the-pipeline" title="Wiring The Middleware Into The Pipeline">Wiring The Middleware Into The Pipeline</a></h3>
-<p>Register this middleware early in <code>Program.cs</code>:</p>
-<div class="highlight"><pre tabindex="0" class="chroma"><code class="language-csharp" data-lang="csharp"><span class="line"><span class="cl"><span class="n">app</span><span class="p">.</span><span class="n">UseMiddleware</span><span class="p">&lt;</span><span class="n">SecureExceptionMiddleware</span><span class="p">&gt;();</span>
-</span></span><span class="line"><span class="cl"><span class="n">app</span><span class="p">.</span><span class="n">UseAuthentication</span><span class="p">();</span>
-</span></span><span class="line"><span class="cl"><span class="n">app</span><span class="p">.</span><span class="n">UseAuthorization</span><span class="p">();</span>
-</span></span><span class="line"><span class="cl"><span class="n">app</span><span class="p">.</span><span class="n">MapControllers</span><span class="p">();</span>
-</span></span></code></pre></div><p>Now the production response becomes generic but actionable:</p>
-<div class="highlight"><pre tabindex="0" class="chroma"><code class="language-json" data-lang="json"><span class="line"><span class="cl"><span class="p">{</span>
-</span></span><span class="line"><span class="cl">  <span class="nt">&#34;title&#34;</span><span class="p">:</span> <span class="s2">&#34;Internal Server Error&#34;</span><span class="p">,</span>
-</span></span><span class="line"><span class="cl">  <span class="nt">&#34;status&#34;</span><span class="p">:</span> <span class="mi">500</span><span class="p">,</span>
-</span></span><span class="line"><span class="cl">  <span class="nt">&#34;detail&#34;</span><span class="p">:</span> <span class="s2">&#34;Reference correlation ID 00-4bf92f3577b34da6a3ce929d0e0e4736-00 when contacting support.&#34;</span><span class="p">,</span>
-</span></span><span class="line"><span class="cl">  <span class="nt">&#34;correlationId&#34;</span><span class="p">:</span> <span class="s2">&#34;00-4bf92f3577b34da6a3ce929d0e0e4736-00&#34;</span>
-</span></span><span class="line"><span class="cl"><span class="p">}</span>
-</span></span></code></pre></div><p>The full exception with stack trace goes to Application Insights, linked by that same correlation ID. Operations teams get everything they need for investigation. Clients get nothing useful for exploitation.</p>
-
-
-
-
-<h2 id="correct-pattern-secure-model-validation"><a href="/posts/error-handling-security-information-disclosure/#correct-pattern-secure-model-validation" title="Correct Pattern: Secure Model Validation">Correct Pattern: Secure Model Validation</a></h2>
-<p>Model validation needs the same discipline. Filter internal fields before they reach the response:</p>
-<div class="highlight"><pre tabindex="0" class="chroma"><code class="language-csharp" data-lang="csharp"><span class="line"><span class="cl"><span class="kd">public</span> <span class="k">class</span> <span class="nc">CreateOrderRequest</span>
-</span></span><span class="line"><span class="cl"><span class="p">{</span>
-</span></span><span class="line"><span class="cl"><span class="na">    [Required(ErrorMessage = &#34;Payment information is required.&#34;)]</span>
-</span></span><span class="line"><span class="cl">    <span class="kd">public</span> <span class="kt">string</span> <span class="n">PaymentToken</span> <span class="p">{</span> <span class="k">get</span><span class="p">;</span> <span class="k">set</span><span class="p">;</span> <span class="p">}</span>
-</span></span><span class="line"><span class="cl"><span class="na">    
-</span></span></span><span class="line"><span class="cl"><span class="na">    [JsonIgnore]</span>  <span class="c1">// Internal field: never exposed</span>
-</span></span><span class="line"><span class="cl">    <span class="kd">public</span> <span class="kt">string</span> <span class="n">InternalProcessingCode</span> <span class="p">{</span> <span class="k">get</span><span class="p">;</span> <span class="k">set</span><span class="p">;</span> <span class="p">}</span>
-</span></span><span class="line"><span class="cl"><span class="p">}</span>
-</span></span><span class="line"><span class="cl"><span class="na">
-</span></span></span><span class="line"><span class="cl"><span class="na">[HttpPost]</span>
-</span></span><span class="line"><span class="cl"><span class="kd">public</span> <span class="n">ActionResult</span><span class="p">&lt;</span><span class="n">OrderResponse</span><span class="p">&gt;</span> <span class="n">CreateOrder</span><span class="p">(</span><span class="n">CreateOrderRequest</span> <span class="n">request</span><span class="p">)</span>
-</span></span><span class="line"><span class="cl"><span class="p">{</span>
-</span></span><span class="line"><span class="cl">    <span class="k">if</span> <span class="p">(!</span><span class="n">ModelState</span><span class="p">.</span><span class="n">IsValid</span><span class="p">)</span>
-</span></span><span class="line"><span class="cl">    <span class="p">{</span>
-</span></span><span class="line"><span class="cl">        <span class="c1">// Filter out internal fields before returning</span>
-</span></span><span class="line"><span class="cl">        <span class="kt">var</span> <span class="n">publicErrors</span> <span class="p">=</span> <span class="n">ModelState</span>
-</span></span><span class="line"><span class="cl">            <span class="p">.</span><span class="n">Where</span><span class="p">(</span><span class="n">kvp</span> <span class="p">=&gt;</span> <span class="p">!</span><span class="n">kvp</span><span class="p">.</span><span class="n">Key</span><span class="p">.</span><span class="n">Contains</span><span class="p">(</span><span class="s">&#34;Internal&#34;</span><span class="p">))</span>
-</span></span><span class="line"><span class="cl">            <span class="p">.</span><span class="n">ToDictionary</span><span class="p">(</span><span class="n">kvp</span> <span class="p">=&gt;</span> <span class="n">kvp</span><span class="p">.</span><span class="n">Key</span><span class="p">,</span> 
-</span></span><span class="line"><span class="cl">                <span class="n">kvp</span> <span class="p">=&gt;</span> <span class="n">kvp</span><span class="p">.</span><span class="n">Value</span><span class="p">.</span><span class="n">Errors</span><span class="p">.</span><span class="n">Select</span><span class="p">(</span><span class="n">e</span> <span class="p">=&gt;</span> <span class="n">e</span><span class="p">.</span><span class="n">ErrorMessage</span><span class="p">).</span><span class="n">ToArray</span><span class="p">());</span>
-</span></span><span class="line"><span class="cl">
-</span></span><span class="line"><span class="cl">        <span class="k">return</span> <span class="n">BadRequest</span><span class="p">(</span><span class="k">new</span> <span class="n">ValidationProblemDetails</span><span class="p">(</span><span class="n">publicErrors</span><span class="p">));</span>
-</span></span><span class="line"><span class="cl">    <span class="p">}</span>
-</span></span><span class="line"><span class="cl">    <span class="k">return</span> <span class="n">Ok</span><span class="p">(</span><span class="k">new</span> <span class="n">OrderResponse</span><span class="p">());</span>
-</span></span><span class="line"><span class="cl"><span class="p">}</span>
-</span></span></code></pre></div><p>The client now receives only sanitized validation errors:</p>
-<div class="highlight"><pre tabindex="0" class="chroma"><code class="language-json" data-lang="json"><span class="line"><span class="cl"><span class="p">{</span>
-</span></span><span class="line"><span class="cl">  <span class="nt">&#34;errors&#34;</span><span class="p">:</span> <span class="p">{</span>
-</span></span><span class="line"><span class="cl">    <span class="nt">&#34;PaymentToken&#34;</span><span class="p">:</span> <span class="p">[</span><span class="s2">&#34;Payment information is required.&#34;</span><span class="p">]</span>
-</span></span><span class="line"><span class="cl">  <span class="p">}</span>
-</span></span><span class="line"><span class="cl"><span class="p">}</span>
-</span></span></code></pre></div><p>The <code>InternalProcessingCode</code> field never appears in the response. Full validation failure details exist only in logs.</p>
-
-
-
-
-<h2 id="health-checks-error-rates-as-security-indicators"><a href="/posts/error-handling-security-information-disclosure/#health-checks-error-rates-as-security-indicators" title="Health Checks: Error Rates as Security Indicators">Health Checks: Error Rates as Security Indicators</a></h2>
-<p>ISO 27001 Control A.12.4.1 requires monitoring security events. Here&rsquo;s what many teams miss: unusual error rates often signal active attacks. Enumeration attempts, credential stuffing, SQL injection probes, they all generate elevated error counts before any successful breach.</p>
-<p>Implement an <code>IHealthCheck</code> that tracks errors per minute and returns <code>HealthCheckResult.Degraded</code> when rates exceed thresholds. Wire this into your exception middleware so every handled exception increments the counter. When error rates spike, the health check triggers alerts through Kubernetes readiness probes, Azure App Service monitoring, or your orchestration platform.</p>
-<p>The implementation is straightforward: record errors in middleware, expose metrics through health endpoints, let your infrastructure respond to anomalies. The value? You&rsquo;re detecting potential attacks through a mechanism that already exists in most production deployments.</p>
-
-
-
-
-<h2 id="correlation-ids-connecting-responses-to-logs"><a href="/posts/error-handling-security-information-disclosure/#correlation-ids-connecting-responses-to-logs" title="Correlation IDs: Connecting Responses to Logs">Correlation IDs: Connecting Responses to Logs</a></h2>
-<p>The correlation ID pattern appears throughout these examples for a reason. It solves the operational problem that secure error handling creates: how do support teams investigate a production error when the client received only a generic message?</p>
-<p>ASP.NET Core&rsquo;s <code>Activity.Current?.Id</code> provides distributed tracing identifiers compatible with W3C Trace Context standards. When using Application Insights, these correlation IDs automatically link HTTP requests, exception logs, database queries, downstream service calls, and performance telemetry into a single trace.</p>
-<p>A client reporting &ldquo;Error with correlation ID 00-4bf92f3577b34da6a3ce929d0e0e4736-00&rdquo; gives your operations team the complete picture in Application Insights. Full stack trace, request details, downstream failures, everything. No information disclosure required in the original error response.</p>
-<p>This satisfies ISO 27001&rsquo;s dual requirement: comprehensive logging for incident investigation (A.12.4.1) without exposing internal details to potentially malicious clients (A.18.1.2).</p>
-
-
-
-
-<h2 id="the-compliance-reality"><a href="/posts/error-handling-security-information-disclosure/#the-compliance-reality" title="The Compliance Reality">The Compliance Reality</a></h2>
-<p>ISO 27001 certification audits examine error handling more closely than most teams expect. Auditors request sample API error responses and compare them against logged events. They verify environment-specific configurations exist and function correctly. They check that model validation errors don&rsquo;t leak internal schema details.</p>
-<p>These aren&rsquo;t theoretical controls. I&rsquo;ve participated in audits where error handling implementations blocked certification until remediated. The fix required implementing exactly the patterns shown here: exception middleware with environment awareness, Problem Details responses, correlation IDs, and separation between logged events and client responses.</p>
-<p>The technical implementation is straightforward. The organizational challenge? Changing the mindset that &ldquo;helpful error messages&rdquo; improve developer experience. Detailed error messages in production don&rsquo;t help legitimate users, they can&rsquo;t act on &ldquo;NullReferenceException at line 347&rdquo; anyway. They assist attackers during reconnaissance and exploitation.</p>
-
-
-
-
-<h2 id="the-path-forward"><a href="/posts/error-handling-security-information-disclosure/#the-path-forward" title="The Path Forward">The Path Forward</a></h2>
-<p>Secure error handling in .NET applications comes down to six patterns:</p>
-<ol>
-<li><strong>Exception middleware</strong> that intercepts all unhandled exceptions before they reach clients</li>
-<li><strong>Environment-aware responses</strong> providing detail in Development, generic messages in Production</li>
-<li><strong>Problem Details (RFC 7807)</strong> as the standard error response format</li>
-<li><strong>Correlation IDs</strong> linking client responses to comprehensive internal logs</li>
-<li><strong>Selective model validation</strong> exposing only public API contract violations</li>
-<li><strong>Health monitoring</strong> detecting elevated error rates as potential security events</li>
-</ol>
-<p>These patterns satisfy ISO 27001 Controls A.12.4.1 (Event Logging), A.14.2.6 (Secure Development Environment), and A.18.1.2 (Intellectual Property Rights). More importantly, they implement defense in depth by ensuring that routine error handling doesn&rsquo;t become an information disclosure vulnerability.</p>
-<p>The next time your API throws an exception, ask one question: who benefits from this error message? If the answer is &ldquo;potential attackers,&rdquo; your error handling violates ISO 27001 requirements and creates security risk. If the answer is &ldquo;operations teams investigating via correlation IDs in logs,&rdquo; you&rsquo;ve implemented the control correctly.</p>
-]]></content:encoded>
-      <enclosure url="https://daily-devops.net/images/security.png" type="image/png" length="0"/>
-      <media:content url="https://daily-devops.net/images/security.png" medium="image"/>
-      <category>iso-standards</category>
-      <category>security</category>
-      <category>dotnet</category>
-      <category>aspnet-core</category>
     </item>
   </channel>
 </rss>

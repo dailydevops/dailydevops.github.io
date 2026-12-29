@@ -5,10 +5,149 @@
   <link href="https://daily-devops.net/tags/dotnet/feed.atom" rel="self" type="application/atom+xml"/>
   <link href="https://daily-devops.net/tags/dotnet/" rel="alternate" type="text/html"/>
   <id>https://daily-devops.net/tags/dotnet/feed.atom</id>
-  <updated>2026-11-26T17:06:29+01:00</updated>
+  <updated>2026-12-29T15:06:04+01:00</updated>
   <icon>https://daily-devops.net/images/logo_hu_efe31aa741c829b7.png</icon>
   <logo>https://daily-devops.net/images/logo_hu_efe31aa741c829b7.png</logo>
   <rights>© 2026 Daily DevOps &amp; .NET</rights>
+  <entry>
+    <title>Why an OrderId Is Not a Guid: Strongly Typed IDs in .NET</title>
+    <link href="https://daily-devops.net/posts/strongly-typed-ids-1-primitive-obsession/" rel="alternate" type="text/html"/>
+    <id>https://daily-devops.net/posts/strongly-typed-ids-1-primitive-obsession/</id>
+    <published>2026-12-29T15:00:00+01:00</published>
+    <updated>2026-12-29T15:06:04+01:00</updated>
+    <summary>Swapped Guid arguments compile silently. How NetEvolve.Ids generates strongly typed IDs, its design opinions, and when StronglyTypedId or Vogen fit better.</summary>
+    <author>
+      <name>Martin Stühmer</name><email>martin@daily-devops.net</email>
+      <uri>https://daily-devops.net/authors/martin/</uri>
+    </author>
+    <category term="dotnet" label=".NET"/>
+    <category term="csharp" label="C#"/>
+    <category term="sourcegenerators" label="Source Generators"/>
+    <category term="analyzers" label="Analyzers"/>
+    <category term="netevolve" label="NetEvolve"/>
+    <category term="opensource" label="Open Source"/>
+    <content type="html"><![CDATA[<p>Here is a method that compiles without complaint:</p>
+<div class="highlight"><pre tabindex="0" class="chroma"><code class="language-csharp" data-lang="csharp"><span class="line"><span class="cl"><span class="kd">public</span> <span class="n">Order</span> <span class="n">GetOrder</span><span class="p">(</span><span class="n">Guid</span> <span class="n">customerId</span><span class="p">,</span> <span class="n">Guid</span> <span class="n">orderId</span><span class="p">)</span> <span class="p">=&gt;</span> <span class="n">_repository</span><span class="p">.</span><span class="n">Load</span><span class="p">(</span><span class="n">customerId</span><span class="p">,</span> <span class="n">orderId</span><span class="p">);</span>
+</span></span><span class="line"><span class="cl">
+</span></span><span class="line"><span class="cl"><span class="c1">// Arguments swapped: no error, no warning.</span>
+</span></span><span class="line"><span class="cl"><span class="kt">var</span> <span class="n">order</span> <span class="p">=</span> <span class="n">GetOrder</span><span class="p">(</span><span class="n">orderId</span><span class="p">,</span> <span class="n">customerId</span><span class="p">);</span>
+</span></span></code></pre></div><p>Every <code>Guid</code> looks like every other <code>Guid</code>. Parameter names document the intent, and the compiler ignores them. This is primitive obsession applied to identifiers: one of the cheapest design smells to fix and, when it bites, one of the most annoying to find, because whether the swapped call returns nothing or someone else&rsquo;s data depends on the repository behind it.</p>
+<p>This is part 1 of 4 on typed IDs with <a href="https://github.com/dailydevops/ids" target="_blank" rel="noopener external noreferrer">NetEvolve.Ids</a>, a source generator my colleagues and I wrote, and the series asks one question: can an <code>OrderId</code> be a real type in every layer of a system without paying for it? A typed ID makes four promises, and each part tests one against evidence: the compiler catches the mix-up (this part), it costs nothing at run time, it survives every boundary of the process, and it costs nothing at build time. The last part gives the four verdicts and says who should adopt it.</p>
+<p>The series uses the same three IDs throughout: <code>OrderId</code> and <code>CustomerId</code> (both <code>Guid</code>) and <code>LineId</code> (<code>int</code>). The <code>Guid</code> arguments in the example above are those two, and the swapped <code>GetOrder(orderId, customerId)</code> is the call every part comes back to. Here I show what the generator emits, argue the design decisions I consider opinions rather than facts, and compare it with StronglyTypedId and Vogen, including the rows where they are ahead.</p>
+
+
+
+
+<h2 id="what-a-typed-id-changes"><a href="/posts/strongly-typed-ids-1-primitive-obsession/#what-a-typed-id-changes" title="What a typed ID changes">What a typed ID changes</a></h2>
+<p>The fix is old and boring: give each identifier its own type, a typed ID. With <code>CustomerId</code> and <code>OrderId</code> in the signature, the same swapped call stops compiling:</p>
+<div class="highlight"><pre tabindex="0" class="chroma"><code class="language-csharp" data-lang="csharp"><span class="line"><span class="cl"><span class="kd">public</span> <span class="n">Order</span> <span class="n">GetOrder</span><span class="p">(</span><span class="n">CustomerId</span> <span class="n">customerId</span><span class="p">,</span> <span class="n">OrderId</span> <span class="n">orderId</span><span class="p">)</span> <span class="p">=&gt;</span> <span class="n">_repository</span><span class="p">.</span><span class="n">Load</span><span class="p">(</span><span class="n">customerId</span><span class="p">,</span> <span class="n">orderId</span><span class="p">);</span>
+</span></span><span class="line"><span class="cl">
+</span></span><span class="line"><span class="cl"><span class="kt">var</span> <span class="n">order</span> <span class="p">=</span> <span class="n">GetOrder</span><span class="p">(</span><span class="n">orderId</span><span class="p">,</span> <span class="n">customerId</span><span class="p">);</span> <span class="c1">// does not compile</span>
+</span></span></code></pre></div><p>Nothing clever happens here. The two types are different, so the compiler rejects the swap, and the ID also gets a place for behavior (formatting, parsing, an <code>Empty</code> value) that a raw <code>Guid</code> never had. The reason teams do not do this by hand is the ceremony. A usable ID struct needs a constructor, equality, hash code, comparison, <code>ToString</code>, parsing, conversions, and then the serializers, the EF Core converter and the OpenAPI schema. Writing that once is tedious, and writing it for every entity while keeping it consistent is exactly the job for a source generator (if you want the mechanics, see <a href="/posts/incremental-source-generators-done-right/">how incremental generators are built</a>).</p>
+
+
+
+
+<h2 id="what-netevolveids-generates"><a href="/posts/strongly-typed-ids-1-primitive-obsession/#what-netevolveids-generates" title="What NetEvolve.Ids generates">What NetEvolve.Ids generates</a></h2>
+<p>You declare a <code>partial struct</code> and put <code>[Id&lt;T&gt;]</code> on it, where <code>T</code> is the backing type. This is the whole input for our running example, a shop assembly named <code>MyShop</code>:</p>
+<div class="highlight"><pre tabindex="0" class="chroma"><code class="language-csharp" data-lang="csharp"><span class="line"><span class="cl"><span class="k">using</span> <span class="nn">System</span><span class="p">;</span>
+</span></span><span class="line"><span class="cl"><span class="k">using</span> <span class="nn">NetEvolve.Ids</span><span class="p">;</span>
+</span></span><span class="line"><span class="cl"><span class="na">
+</span></span></span><span class="line"><span class="cl"><span class="na">[Id&lt;Guid&gt;]</span>
+</span></span><span class="line"><span class="cl"><span class="kd">public</span> <span class="kd">partial</span> <span class="k">struct</span> <span class="nc">OrderId</span><span class="p">;</span>
+</span></span><span class="line"><span class="cl"><span class="na">
+</span></span></span><span class="line"><span class="cl"><span class="na">[Id&lt;Guid&gt;]</span>
+</span></span><span class="line"><span class="cl"><span class="kd">public</span> <span class="kd">partial</span> <span class="k">struct</span> <span class="nc">CustomerId</span><span class="p">;</span>
+</span></span><span class="line"><span class="cl"><span class="na">
+</span></span></span><span class="line"><span class="cl"><span class="na">[Id&lt;int&gt;]</span>
+</span></span><span class="line"><span class="cl"><span class="kd">public</span> <span class="kd">partial</span> <span class="k">struct</span> <span class="nc">LineId</span><span class="p">;</span>
+</span></span></code></pre></div><p>Install it with <code>dotnet add package NetEvolve.Ids --version 0.49.11</code>, the release that was current on 2026-12-27. The package is flagged as a development dependency, so the command writes <code>PrivateAssets=&quot;all&quot;</code> for you, and the generator stays out of the dependencies of your own package. With central package management the version lives in <code>Directory.Packages.props</code> and the reference looks like this:</p>
+<div class="highlight"><pre tabindex="0" class="chroma"><code class="language-xml" data-lang="xml"><span class="line"><span class="cl"><span class="nt">&lt;PackageReference</span> <span class="na">Include=</span><span class="s">&#34;NetEvolve.Ids&#34;</span> <span class="na">PrivateAssets=</span><span class="s">&#34;all&#34;</span> <span class="nt">/&gt;</span>
+</span></span></code></pre></div><p>The generator then emits a <code>readonly partial struct</code> with a constructor taking the raw value and <code>Value</code>, plus <code>Empty</code> and <code>IsEmpty</code>. It adds <code>Equals</code>, <code>GetHashCode</code>, <code>CompareTo</code> and the comparison and equality operators, and <code>ToString</code> together with <code>IFormattable</code>, <code>ISpanFormattable</code> and <code>IUtf8SpanFormattable</code>. Parsing comes through <code>IParsable&lt;T&gt;</code>, <code>ISpanParsable&lt;T&gt;</code> and <code>IUtf8SpanParsable&lt;T&gt;</code>, and there are explicit conversions from and to the raw type. In use, it reads like this:</p>
+<div class="highlight"><pre tabindex="0" class="chroma"><code class="language-csharp" data-lang="csharp"><span class="line"><span class="cl"><span class="kt">var</span> <span class="n">id</span> <span class="p">=</span> <span class="k">new</span> <span class="n">LineId</span><span class="p">(</span><span class="m">42</span><span class="p">);</span>
+</span></span><span class="line"><span class="cl"><span class="n">Console</span><span class="p">.</span><span class="n">WriteLine</span><span class="p">(</span><span class="n">id</span><span class="p">.</span><span class="n">Value</span><span class="p">);</span>                  <span class="c1">// 42</span>
+</span></span><span class="line"><span class="cl">
+</span></span><span class="line"><span class="cl"><span class="kt">var</span> <span class="n">parsed</span> <span class="p">=</span> <span class="n">LineId</span><span class="p">.</span><span class="n">Parse</span><span class="p">(</span><span class="s">&#34;42&#34;</span><span class="p">,</span> <span class="kc">null</span><span class="p">);</span>
+</span></span><span class="line"><span class="cl"><span class="n">Console</span><span class="p">.</span><span class="n">WriteLine</span><span class="p">(</span><span class="n">parsed</span> <span class="p">==</span> <span class="n">id</span><span class="p">);</span>              <span class="c1">// True</span>
+</span></span><span class="line"><span class="cl">
+</span></span><span class="line"><span class="cl"><span class="n">Console</span><span class="p">.</span><span class="n">WriteLine</span><span class="p">(</span><span class="n">LineId</span><span class="p">.</span><span class="n">Empty</span><span class="p">.</span><span class="n">IsEmpty</span><span class="p">);</span>      <span class="c1">// True</span>
+</span></span></code></pre></div><p><code>Guid</code> and <code>Ulid</code> IDs also get <code>New()</code>. For <code>Guid</code> that is <code>Guid.CreateVersion7()</code> (time-ordered) on .NET 9 and later and <code>Guid.NewGuid()</code> (random) on .NET 8, and for a <code>ByteAether.Ulid.Ulid</code> it is <code>Ulid.New()</code>:</p>
+<div class="highlight"><pre tabindex="0" class="chroma"><code class="language-csharp" data-lang="csharp"><span class="line"><span class="cl"><span class="kt">var</span> <span class="n">order</span> <span class="p">=</span> <span class="n">OrderId</span><span class="p">.</span><span class="n">New</span><span class="p">();</span>
+</span></span></code></pre></div><p>That target-dependent default has a sharp edge: the same code produces different kinds of GUIDs depending on the framework you compile for. There is a switch for it: <code>[assembly: IdGuidGeneration(IdGuidKind.Version4)]</code> gives you <code>Guid.NewGuid()</code> on every target framework, and <code>IdGuidKind.Auto</code> remains the default. <code>Ulid</code> IDs are not affected.</p>
+<p>The supported backing types are <code>string</code>, <code>byte</code>, <code>sbyte</code>, <code>short</code>, <code>ushort</code>, <code>int</code>, <code>uint</code>, <code>long</code>, <code>ulong</code>, <code>System.Guid</code> and <code>ByteAether.Ulid.Ulid</code>: eleven, and no twelfth. A <code>Ulid</code> ID needs a reference to the <code>ByteAether.Ulid</code> package in your project. Anything else is rejected at compile time, and no code is generated for it:</p>
+<div class="highlight"><pre tabindex="0" class="chroma"><code class="language-csharp" data-lang="csharp"><span class="line"><span class="cl"><span class="na">[Id&lt;decimal&gt;]</span>   <span class="c1">// NEID0010: backing type is not supported</span>
+</span></span><span class="line"><span class="cl"><span class="kd">public</span> <span class="kd">partial</span> <span class="k">struct</span> <span class="nc">PriceId</span><span class="p">;</span>
+</span></span></code></pre></div><p>The list is closed on purpose: no template system, no custom backing types. If your identifier is a composite key, a <code>decimal</code> or a type of your own, NEID0010 tells you so at the declaration, and you need a different library (see the comparison below). My opinion on why a closed list is the better trade is that every backing type gets its own tested generated code, and there is no template language to learn.</p>
+
+
+
+
+<h2 id="design-decisions-that-are-opinions"><a href="/posts/strongly-typed-ids-1-primitive-obsession/#design-decisions-that-are-opinions" title="Design decisions that are opinions">Design decisions that are opinions</a></h2>
+<p>A generator is a bundle of decisions. Some of ours are forced by the platform, most are not, and I would rather you see them as opinions you can disagree with. The first one is that an ID is always a <code>struct</code>, never a class and never a record. The analyzer reports <code>class</code>, <code>record</code>, <code>record struct</code>, <code>interface</code> and <code>ref struct</code> as <a href="https://github.com/dailydevops/ids/blob/main/docs/rules/usage/neid0002.md" target="_blank" rel="noopener external noreferrer">NEID0002</a>. An identifier is a value, and a struct that wraps one value has the same size as that value, whereas a class would add an allocation and a null case to every identifier in the system. The price is that if you want a value object with behavior beyond an identifier, this is the wrong tool (more on that below).</p>
+<p>Choosing a struct has a consequence we could not avoid: <code>default(OrderId)</code> exists whether we like it or not. We decided to give it a meaning instead of fighting it, so <code>default</code> equals <code>OrderId.Empty</code>, and <code>IsEmpty</code> tests for it. A new array of IDs and an uninitialized field both land on a state you can check (deserialization is stricter: a JSON <code>null</code> read into a non-nullable ID throws). Vogen takes the opposite position, and it is a defensible one. A <code>default</code> Vogen value is an analyzer error, and reading <code>Value</code> on an uninitialized instance throws. By default that costs an extra <code>_isInitialized</code> field on the struct (the documented <code>VOGEN_NO_VALIDATION</code> switch removes the initialization check), but if your domain says &ldquo;an ID without a value must never exist&rdquo;, Vogen enforces that harder than we do.</p>
+<p>We still do not want you to produce empty IDs by accident, and that is what <a href="https://github.com/dailydevops/ids/blob/main/docs/rules/usage/neid0006.md" target="_blank" rel="noopener external noreferrer">NEID0006</a> is for. It is a warning on <code>default</code>, <code>default(TId)</code> and the parameterless <code>new TId()</code>, so the empty state is real, it has a name, and the analyzer pushes you to say it out loud:</p>
+<div class="highlight"><pre tabindex="0" class="chroma"><code class="language-csharp" data-lang="csharp"><span class="line"><span class="cl"><span class="n">OrderId</span> <span class="n">id</span> <span class="p">=</span> <span class="k">new</span> <span class="n">OrderId</span><span class="p">();</span>      <span class="c1">// NEID0006: warning</span>
+</span></span><span class="line"><span class="cl"><span class="n">OrderId</span> <span class="n">none</span> <span class="p">=</span> <span class="n">OrderId</span><span class="p">.</span><span class="n">Empty</span><span class="p">;</span>    <span class="c1">// intent stated, no warning</span>
+</span></span></code></pre></div><p>The same reasoning drives the conversions. The generator emits explicit conversions to and from the raw type and no implicit ones, because an implicit conversion from <code>Guid</code> to <code>OrderId</code> would silently undo the whole point: <code>GetOrder(someGuid, otherGuid)</code> would compile again.</p>
+<div class="highlight"><pre tabindex="0" class="chroma"><code class="language-csharp" data-lang="csharp"><span class="line"><span class="cl"><span class="kt">var</span> <span class="n">raw</span> <span class="p">=</span> <span class="p">(</span><span class="n">Guid</span><span class="p">)</span><span class="n">orderId</span><span class="p">;</span>
+</span></span><span class="line"><span class="cl"><span class="kt">var</span> <span class="n">typed</span> <span class="p">=</span> <span class="p">(</span><span class="n">OrderId</span><span class="p">)</span><span class="n">raw</span><span class="p">;</span>
+</span></span></code></pre></div><p>There is a limit, though: <code>(OrderId)customerId.Value</code> compiles. The type system stops accidents, not decisions. A cast is a visible, greppable, reviewable decision, and that is the level of protection I am after. Vogen offers opt-in implicit casts (<code>CastOperator.Implicit</code>), so if you want that convenience, you can have it there.</p>
+<p>Validation is opt-in: you write a private method, and the generator calls it wherever a value enters.</p>
+<div class="highlight"><pre tabindex="0" class="chroma"><code class="language-csharp" data-lang="csharp"><span class="line"><span class="cl"><span class="na">[Id&lt;int&gt;]</span>
+</span></span><span class="line"><span class="cl"><span class="kd">public</span> <span class="kd">partial</span> <span class="k">struct</span> <span class="nc">LineId</span>
+</span></span><span class="line"><span class="cl"><span class="p">{</span>
+</span></span><span class="line"><span class="cl">    <span class="kd">private</span> <span class="kd">static</span> <span class="kt">string?</span> <span class="n">Validate</span><span class="p">(</span><span class="kt">int</span> <span class="k">value</span><span class="p">)</span> <span class="p">=&gt;</span>
+</span></span><span class="line"><span class="cl">        <span class="k">value</span> <span class="p">&gt;</span> <span class="m">0</span> <span class="p">?</span> <span class="kc">null</span> <span class="p">:</span> <span class="s">&#34;A line ID must be greater than 0.&#34;</span><span class="p">;</span>
+</span></span><span class="line"><span class="cl"><span class="p">}</span>
+</span></span></code></pre></div><p>The constructor and the explicit conversion then throw an <code>ArgumentException</code> with that message, <code>Parse</code> throws a <code>FormatException</code>, and a generated <code>TryCreate</code> returns <code>false</code> and hands you the text. A second method, <code>NormalizeInput</code>, runs first and brings a value into one form, for example trimmed and in upper case, and <code>[IdInstance(&quot;Unspecified&quot;, -1)]</code> declares a well-known value that stays valid even if <code>Validate</code> would reject it. There is a deliberate gap: values that EF Core or Dapper read from the database are not checked, and neither are <code>default</code> and <code>Empty</code>. One reason in the README is that EF Core creates temporary negative keys for database-generated integer IDs, which the rule above would reject. Vogen does validate on an EF Core read, so if stored data must pass the rule, that is a reason to pick it. One check needs no method: the constructor of a <code>string</code> ID rejects <code>null</code>, while the <code>default</code> of a string ID has <code>Value == null</code>, which is why you test <code>IsEmpty</code> instead of comparing the value.</p>
+<p>When the generated default is wrong for you, your members win. If you declare a member in the partial struct, the generator does not emit its own version, and everything you do not declare is still generated:</p>
+<div class="highlight"><pre tabindex="0" class="chroma"><code class="language-csharp" data-lang="csharp"><span class="line"><span class="cl"><span class="na">[Id&lt;int&gt;]</span>
+</span></span><span class="line"><span class="cl"><span class="kd">public</span> <span class="kd">partial</span> <span class="k">struct</span> <span class="nc">LineId</span>
+</span></span><span class="line"><span class="cl"><span class="p">{</span>
+</span></span><span class="line"><span class="cl">    <span class="kd">public</span> <span class="kd">override</span> <span class="kt">string</span> <span class="n">ToString</span><span class="p">()</span> <span class="p">=&gt;</span> <span class="s">$&#34;LINE-{Value}&#34;</span><span class="p">;</span>
+</span></span><span class="line"><span class="cl"><span class="p">}</span>
+</span></span></code></pre></div><p>Methods and constructors are matched by name and parameter types, conversion operators by parameter and return type, and fields, properties and nested types by name. A different signature is an overload and is added next to the generated one. That is the escape hatch for the cases where the default is wrong, without a template language.</p>
+<p>There is a catch that I would rather you read here than discover in a coverage report. The generator puts <code>[GeneratedCode]</code> and <code>[ExcludeFromCodeCoverage]</code> once on the type declaration, and an attribute on one part of a partial type applies to the whole type, so the members you write in that struct count as generated code too. Analyzers that skip generated code and coverage tools may ignore your <code>ToString</code> above. The package README says so and recommends keeping logic that must stay analyzed and covered in a separate type.</p>
+<p>The last decision is that there is no runtime dependency. The package contains no runtime assembly, and the marker attributes (<code>[Id&lt;T&gt;]</code> and the <code>IdSupport*</code> family) are emitted into your project as <code>internal</code> types marked with <code>EmbeddedAttribute</code>. Together with <code>PrivateAssets=&quot;all&quot;</code>, the package leaves no trace in the dependency graph of a library you ship to others, which for a library author matters more than it sounds.</p>
+
+
+
+
+<h2 id="the-analyzer-declaration-mistakes-become-build-errors"><a href="/posts/strongly-typed-ids-1-primitive-obsession/#the-analyzer-declaration-mistakes-become-build-errors" title="The analyzer: declaration mistakes become build errors">The analyzer: declaration mistakes become build errors</a></h2>
+<p>A generator that fails silently is worse than no generator, which is why NetEvolve.Ids ships with 17 analyzer rules, and three of them show the idea. <a href="https://github.com/dailydevops/ids/blob/main/docs/rules/usage/neid0001.md" target="_blank" rel="noopener external noreferrer">NEID0001</a> (error) fires when the type is not <code>partial</code>, because the generator cannot add members:</p>
+<div class="highlight"><pre tabindex="0" class="chroma"><code class="language-csharp" data-lang="csharp"><span class="line"><span class="cl"><span class="na">[Id&lt;int&gt;]</span>
+</span></span><span class="line"><span class="cl"><span class="kd">public</span> <span class="k">struct</span> <span class="nc">LineId</span><span class="p">;</span>   <span class="c1">// NEID0001: ID type must be partial</span>
+</span></span></code></pre></div><p><a href="https://github.com/dailydevops/ids/blob/main/docs/rules/usage/neid0010.md" target="_blank" rel="noopener external noreferrer">NEID0010</a> (error) reports the unsupported backing type on the type argument itself, and no code is generated for that ID. The third is NEID0006, the <code>default</code> warning from above. Ten of the 17 rules come with a code fix, NEID0001 and NEID0006 among them, and <code>dotnet format analyzers</code> can apply the one for NEID0006 to a whole solution. StronglyTypedId and Vogen ship code fixes too, and Vogen is still ahead on the count with 35 rules.</p>
+
+
+
+
+<h2 id="comparison-with-stronglytypedid-and-vogen"><a href="/posts/strongly-typed-ids-1-primitive-obsession/#comparison-with-stronglytypedid-and-vogen" title="Comparison with StronglyTypedId and Vogen">Comparison with StronglyTypedId and Vogen</a></h2>
+<p><a href="https://github.com/andrewlock/StronglyTypedId" target="_blank" rel="noopener external noreferrer">StronglyTypedId</a> by Andrew Lock and <a href="https://github.com/SteveDunn/Vogen" target="_blank" rel="noopener external noreferrer">Vogen</a> by Steve Dunn solve the same problem, and both are good. What follows comes from our own <a href="https://github.com/dailydevops/ids/blob/b07442a9082f5cbf1a9966a010b9d499a65ac4bb/docs/comparison.md" target="_blank" rel="noopener external noreferrer">comparison document</a>. It read StronglyTypedId 1.0.0-beta08 (from 2024, the version its README installs) and Vogen 8.0.7 on 2026-12-08. The counts I quote for our side (11 backing types, 17 analyzer rules) are those of the 0.49.11 package. It is our reading, so check the current versions before you rely on a detail.</p>
+<p>The declarations already show the different philosophies: <code>[Id&lt;int&gt;]</code> for us, <code>[StronglyTypedId(Template.Int)]</code> for StronglyTypedId and <code>[ValueObject&lt;int&gt;]</code> for Vogen. Vogen is the broadest. It wraps any type, as a struct, class or record, and next to validation, normalization and pre-set instances, which we offer as well, it brings <code>IConvertible</code> and 35 analyzer rules. It also covers MongoDB BSON, LinqToDB, ServiceStack.Text and XML, where we have nothing and where we could not verify StronglyTypedId. Its consuming projects can target anything with C# 6 or later, and it ships <code>Vogen.SharedTypes.dll</code> at 18 KB as a runtime assembly. We could not verify its minimum SDK.</p>
+<p>StronglyTypedId sits in the middle. It has four built-in backing types and more by template, and the templates are also how you generate custom code and replace a generated member. Like us it generates structs, keeps <code>string</code> from taking <code>null</code>, allows <code>default</code>, offers no implicit conversions and has no <code>IConvertible</code>. It has 4 analyzer rules and code fixes, its consuming projects can target anything, it needs .NET SDK 7 at minimum, and its runtime assembly is optional and can be excluded. We, in contrast, have 11 backing types, require .NET 8+ and C# 11+ in the consuming project and .NET SDK 8, and ship no runtime assembly at all. Our integrations (EF Core, System.Text.Json, OpenAPI, Dapper and others) are detected from your project references, which neither of the other two does. That is a topic of its own.</p>
+<p>So the choice follows what you need. NetEvolve.Ids fits IDs of the supported backing types in .NET 8+ projects, with several integrations picked up from the references. StronglyTypedId fits when you need custom generated code or custom backing types through templates, or when your projects target something older than .NET 8, and an older target framework alone settles it, because we do not compile there. Vogen fits classes or records, rules that must also hold for stored data, or wrapped types that are not identifiers: a <code>Money</code> or an <code>EmailAddress</code> does not belong in an ID generator.</p>
+
+
+
+
+<h2 id="requirements-and-limits"><a href="/posts/strongly-typed-ids-1-primitive-obsession/#requirements-and-limits" title="Requirements and limits">Requirements and limits</a></h2>
+<p>Read this before you add the package, not after. The package needs .NET SDK 8 or higher. It contains seven builds of the generator, from Roslyn 4.4 to 5.6, and the SDK loads the highest one its compiler supports. Consuming projects must target .NET 8 or later, since the generated types implement <code>IUtf8SpanFormattable</code> and <code>IUtf8SpanParsable&lt;T&gt;</code>, so .NET Standard 2.0 and .NET Framework do not compile. The generated code also needs C# 11 or later, because of the static abstract interface members behind <code>IParsable&lt;T&gt;</code>. The <code>partial struct X;</code> form used in this post needs C# 12, and with C# 11 you write <code>partial struct X { }</code>; the default language version of a .NET 8 project is C# 12.</p>
+<p>On testing, the full suites run on .NET 10 and .NET 11. For .NET 8 and .NET 9, the packed package is installed with the matching SDK, and a small program with <code>int</code>, <code>Guid</code> and <code>string</code> IDs is built and run. That is a smoke test, not the full suite. Finally, this is version 0.x. The latest release at the time of writing is 0.49.11 (2026-12-27), and the API surface is small and the generated members follow the .NET interfaces, but 0.x means we reserve the right to change things.</p>
+
+
+
+
+<h2 id="where-to-start"><a href="/posts/strongly-typed-ids-1-primitive-obsession/#where-to-start" title="Where to start">Where to start</a></h2>
+<p>Do not convert every identifier in a codebase on day one. Take the one pair that already caused a bug, or the one method with three <code>Guid</code> parameters, and introduce <code>OrderId</code> and <code>CustomerId</code> there. Let the compiler show you every call site that was quietly wrong, and decide afterwards whether the pattern earns its place.</p>
+
+
+
+
+<h2 id="what-this-part-settles"><a href="/posts/strongly-typed-ids-1-primitive-obsession/#what-this-part-settles" title="What this part settles">What this part settles</a></h2>
+<p>The first promise holds, within a limit: the swapped <code>GetOrder(orderId, customerId)</code> no longer compiles, and getting around it takes an explicit conversion, visible and reviewable. When you pick a library, pick by what you need: custom types and templates point to StronglyTypedId, value objects beyond identifiers point to Vogen, and a closed set of identifier types with detected integrations points to us. What stays open is the price. Does a generated ID type cost anything when the code runs, or is &ldquo;zero overhead&rdquo; a slogan?</p>
+]]></content>
+  </entry>
   <entry>
     <title>Runtime Async in .NET 11: The Runtime Learns to await</title>
     <link href="https://daily-devops.net/posts/dotnet-async-evolution-3-runtime-async/" rel="alternate" type="text/html"/>
@@ -11795,432 +11934,6 @@ Replace built-in roles with custom role definitions scoped to minimum necessary 
 <p>A.12.4 doesn&rsquo;t require expensive SIEMs or complex third-party compliance tools. It requires disciplined engineering: structured properties, protected storage, correlation across distributed systems, and consistent UTC timestamps. .NET&rsquo;s <code>ILogger</code> and Azure Application Insights provide these capabilities natively. The effort lies not in adopting new tools, but in applying existing tools correctly.</p>
 <p>Your auditor checks a box. Your on-call engineers thank you at 2 AM. Your security team has visibility that actually matters when incidents occur.</p>
 <p>That&rsquo;s compliance done right.</p>
-]]></content>
-  </entry>
-  <entry>
-    <title>Your [Authorize] Attribute Is Compliance Theater
-</title>
-    <link href="https://daily-devops.net/posts/access-control-aspnet-core/" rel="alternate" type="text/html"/>
-    <id>https://daily-devops.net/posts/access-control-aspnet-core/</id>
-    <published>2026-01-27T17:00:00+01:00</published>
-    <updated>2026-05-26T10:22:03+02:00</updated>
-    <summary>Your [Authorize] attributes fool developers but not auditors. ISO 27001 A.9 demands actual authorization — not role strings scattered across your codebase.
-</summary>
-    <author>
-      <name>Martin Stühmer</name><email>martin@daily-devops.net</email>
-      <uri>https://daily-devops.net/authors/martin/</uri>
-    </author>
-    <category term="iso-standards" label="ISO Standards"/>
-    <category term="security" label="Security"/>
-    <category term="authentication" label="Authentication"/>
-    <category term="dotnet" label=".NET"/>
-    <category term="bestpractices" label="Best Practices"/>
-    <content type="html"><![CDATA[<p><strong>Authentication proves identity. Authorization enforces access rights. ISO/IEC 27001 Control A.9 requires both — and teams consistently confuse them.</strong></p>
-<p>I&rsquo;ve reviewed too many ASP.NET Core applications where authentication exists but authorization is theater. Teams feel secure because they see <code>[Authorize]</code> attributes on controllers. Then you find <code>[AllowAnonymous]</code> scattered across action methods, hardcoded role strings in business logic, and zero audit trail when authorization fails.</p>
-<p>This isn&rsquo;t just bad architecture. <strong>It&rsquo;s a violation of ISO/IEC 27001 Control A.9 (Access Control)</strong>, which explicitly requires:</p>
-<ul>
-<li><strong>A.9.1:</strong> Business requirements of access control</li>
-<li><strong>A.9.2:</strong> User access management</li>
-<li><strong>A.9.4:</strong> System and application access control</li>
-</ul>
-<p>The standard doesn&rsquo;t care that your authentication works. It demands that access rights are enforced based on business rules, managed centrally, and audited comprehensively. String-based role checks scattered across your codebase don&rsquo;t satisfy any of those requirements.</p>
-<p>Here&rsquo;s what inadequate access control looks like in the codebases I&rsquo;ve reviewed, why auditors flag it immediately, and what actually works.</p>
-
-
-
-
-<h2 id="the-fatal-pattern-authentication-without-authorization"><a href="/posts/access-control-aspnet-core/#the-fatal-pattern-authentication-without-authorization" title="The Fatal Pattern: Authentication Without Authorization">The Fatal Pattern: Authentication Without Authorization</a></h2>
-<p>Here&rsquo;s what I encounter repeatedly in ASP.NET Core applications that claim to be &ldquo;secure&rdquo;:</p>
-<div class="highlight"><pre tabindex="0" class="chroma"><code class="language-csharp" data-lang="csharp"><span class="line"><span class="cl"><span class="na">[Authorize]</span> <span class="c1">// Authentication required...</span>
-</span></span><span class="line"><span class="cl"><span class="kd">public</span> <span class="k">class</span> <span class="nc">DocumentsController</span> <span class="p">:</span> <span class="n">ControllerBase</span>
-</span></span><span class="line"><span class="cl"><span class="p">{</span>
-</span></span><span class="line"><span class="cl">    <span class="c1">// ...but anyone authenticated can access everything</span>
-</span></span><span class="line"><span class="cl"><span class="na">    [HttpGet(&#34;{id}&#34;)]</span>
-</span></span><span class="line"><span class="cl"><span class="na">    [AllowAnonymous]</span> <span class="c1">// Wait, why is this here?</span>
-</span></span><span class="line"><span class="cl">    <span class="kd">public</span> <span class="kd">async</span> <span class="n">Task</span><span class="p">&lt;</span><span class="n">IActionResult</span><span class="p">&gt;</span> <span class="n">GetDocument</span><span class="p">(</span><span class="kt">int</span> <span class="n">id</span><span class="p">)</span> <span class="p">{</span> <span class="cm">/* ... */</span> <span class="p">}</span>
-</span></span><span class="line"><span class="cl"><span class="na">    
-</span></span></span><span class="line"><span class="cl"><span class="na">    [HttpPost]</span>
-</span></span><span class="line"><span class="cl">    <span class="kd">public</span> <span class="kd">async</span> <span class="n">Task</span><span class="p">&lt;</span><span class="n">IActionResult</span><span class="p">&gt;</span> <span class="n">CreateDocument</span><span class="p">(</span><span class="n">CreateDocumentRequest</span> <span class="n">request</span><span class="p">)</span>
-</span></span><span class="line"><span class="cl">    <span class="p">{</span>
-</span></span><span class="line"><span class="cl">        <span class="c1">// Authorization check buried in business logic</span>
-</span></span><span class="line"><span class="cl">        <span class="k">if</span> <span class="p">(!</span><span class="n">User</span><span class="p">.</span><span class="n">IsInRole</span><span class="p">(</span><span class="s">&#34;DocumentCreator&#34;</span><span class="p">))</span>
-</span></span><span class="line"><span class="cl">            <span class="k">return</span> <span class="n">Forbid</span><span class="p">();</span> <span class="c1">// No audit trail</span>
-</span></span><span class="line"><span class="cl">        <span class="cm">/* ... */</span>
-</span></span><span class="line"><span class="cl">    <span class="p">}</span>
-</span></span><span class="line"><span class="cl"><span class="na">    
-</span></span></span><span class="line"><span class="cl"><span class="na">    [HttpDelete(&#34;{id}&#34;)]</span>
-</span></span><span class="line"><span class="cl">    <span class="kd">public</span> <span class="kd">async</span> <span class="n">Task</span><span class="p">&lt;</span><span class="n">IActionResult</span><span class="p">&gt;</span> <span class="n">DeleteDocument</span><span class="p">(</span><span class="kt">int</span> <span class="n">id</span><span class="p">)</span>
-</span></span><span class="line"><span class="cl">    <span class="p">{</span>
-</span></span><span class="line"><span class="cl">        <span class="c1">// Different pattern, same problem</span>
-</span></span><span class="line"><span class="cl">        <span class="kt">var</span> <span class="n">userRoles</span> <span class="p">=</span> <span class="n">User</span><span class="p">.</span><span class="n">Claims</span>
-</span></span><span class="line"><span class="cl">            <span class="p">.</span><span class="n">Where</span><span class="p">(</span><span class="n">c</span> <span class="p">=&gt;</span> <span class="n">c</span><span class="p">.</span><span class="n">Type</span> <span class="p">==</span> <span class="n">ClaimTypes</span><span class="p">.</span><span class="n">Role</span><span class="p">)</span>
-</span></span><span class="line"><span class="cl">            <span class="p">.</span><span class="n">Select</span><span class="p">(</span><span class="n">c</span> <span class="p">=&gt;</span> <span class="n">c</span><span class="p">.</span><span class="n">Value</span><span class="p">);</span>
-</span></span><span class="line"><span class="cl">            
-</span></span><span class="line"><span class="cl">        <span class="k">if</span> <span class="p">(!</span><span class="n">userRoles</span><span class="p">.</span><span class="n">Contains</span><span class="p">(</span><span class="s">&#34;Admin&#34;</span><span class="p">)</span> <span class="p">&amp;&amp;</span> <span class="p">!</span><span class="n">userRoles</span><span class="p">.</span><span class="n">Contains</span><span class="p">(</span><span class="s">&#34;DocumentManager&#34;</span><span class="p">))</span>
-</span></span><span class="line"><span class="cl">            <span class="k">return</span> <span class="n">Forbid</span><span class="p">();</span> <span class="c1">// Still no audit trail</span>
-</span></span><span class="line"><span class="cl">        <span class="cm">/* ... */</span>
-</span></span><span class="line"><span class="cl">    <span class="p">}</span>
-</span></span><span class="line"><span class="cl"><span class="p">}</span>
-</span></span></code></pre></div><p>This code violates <strong>multiple ISO 27001 controls simultaneously</strong>:</p>
-
-
-
-
-<h3 id="violation-1-inconsistent-access-control-a941"><a href="/posts/access-control-aspnet-core/#violation-1-inconsistent-access-control-a941" title="Violation 1: Inconsistent Access Control (A.9.4.1)">Violation 1: Inconsistent Access Control (A.9.4.1)</a></h3>
-<p>The <code>[AllowAnonymous]</code> attribute on <code>GetDocument</code> contradicts the controller-level <code>[Authorize]</code> attribute. Why does document retrieval bypass authentication entirely? This creates an access control gap that auditors will flag immediately.</p>
-<p><strong>ISO requirement:</strong> &ldquo;Access to systems and applications shall be controlled in accordance with access control policy.&rdquo;</p>
-<p>There is no coherent access control policy here. Anonymous access for reads, role checks for writes, and no documented business justification.</p>
-
-
-
-
-<h3 id="violation-2-decentralized-authorization-logic-a921"><a href="/posts/access-control-aspnet-core/#violation-2-decentralized-authorization-logic-a921" title="Violation 2: Decentralized Authorization Logic (A.9.2.1)">Violation 2: Decentralized Authorization Logic (A.9.2.1)</a></h3>
-<p>Authorization decisions are scattered across controller actions using different patterns:</p>
-<ul>
-<li>String-based role checks: <code>User.IsInRole(&quot;DocumentCreator&quot;)</code></li>
-<li>Manual claim enumeration: <code>User.Claims.Where(...)</code></li>
-<li>Inconsistent role requirements: <code>&quot;Admin&quot;</code> vs <code>&quot;DocumentManager&quot;</code> with no explanation</li>
-</ul>
-<p><strong>ISO requirement:</strong> &ldquo;A formal user access provisioning process shall be implemented to assign or revoke access rights.&rdquo;</p>
-<p>How do you audit these access rights? Where is the central policy that defines who can create, read, update, or delete documents? The authorization rules are embedded in controller code. Every change requires a deployment. Every audit requires reading through controller implementations.</p>
-
-
-
-
-<h3 id="violation-3-no-audit-trail-a945"><a href="/posts/access-control-aspnet-core/#violation-3-no-audit-trail-a945" title="Violation 3: No Audit Trail (A.9.4.5)">Violation 3: No Audit Trail (A.9.4.5)</a></h3>
-<p>When authorization fails, the application returns <code>403 Forbidden</code>. But where&rsquo;s the audit log?</p>
-<p><strong>ISO requirement:</strong> &ldquo;Access to information and application system functions shall be restricted in accordance with the access control policy.&rdquo;</p>
-<p>The standard requires you to demonstrate that access controls are enforced. Without audit logs of authorization failures, you cannot prove compliance. Returning <code>Forbid()</code> silently discards evidence that the control was tested.</p>
-
-
-
-
-<h3 id="violation-4-brittle-role-management-a922"><a href="/posts/access-control-aspnet-core/#violation-4-brittle-role-management-a922" title="Violation 4: Brittle Role Management (A.9.2.2)">Violation 4: Brittle Role Management (A.9.2.2)</a></h3>
-<p>Hardcoded role strings like <code>&quot;DocumentCreator&quot;</code> and <code>&quot;Admin&quot;</code> create maintenance nightmares. When business requirements change:</p>
-<ul>
-<li>Which role takes precedence?</li>
-<li>Who decides when roles should be renamed?</li>
-<li>How do you handle role deprecation without breaking production?</li>
-</ul>
-<p><strong>ISO requirement:</strong> &ldquo;User access rights shall be reviewed at regular intervals.&rdquo;</p>
-<p>You can&rsquo;t review access rights that are hardcoded strings scattered across dozens of controllers. Every review requires grepping the codebase and hoping developers remembered to update every location.</p>
-
-
-
-
-<h2 id="what-actually-works-policy-based-authorization"><a href="/posts/access-control-aspnet-core/#what-actually-works-policy-based-authorization" title="What Actually Works: Policy-Based Authorization">What Actually Works: Policy-Based Authorization</a></h2>
-<p>ISO 27001 Control A.9 is satisfied when authorization is:</p>
-<ol>
-<li><strong>Centralized</strong> — defined in one location, not scattered across controllers</li>
-<li><strong>Policy-driven</strong> — based on business requirements, not implementation details</li>
-<li><strong>Auditable</strong> — authorization decisions are logged comprehensively</li>
-<li><strong>Testable</strong> — policies can be verified independently of controllers</li>
-</ol>
-<p>Here&rsquo;s how ASP.NET Core implements this correctly:</p>
-
-
-
-
-<h3 id="step-1-define-authorization-policies"><a href="/posts/access-control-aspnet-core/#step-1-define-authorization-policies" title="Step 1: Define Authorization Policies">Step 1: Define Authorization Policies</a></h3>
-<div class="highlight"><pre tabindex="0" class="chroma"><code class="language-csharp" data-lang="csharp"><span class="line"><span class="cl"><span class="c1">// Program.cs</span>
-</span></span><span class="line"><span class="cl"><span class="n">builder</span><span class="p">.</span><span class="n">Services</span><span class="p">.</span><span class="n">AddAuthorization</span><span class="p">(</span><span class="n">options</span> <span class="p">=&gt;</span>
-</span></span><span class="line"><span class="cl"><span class="p">{</span>
-</span></span><span class="line"><span class="cl">    <span class="c1">// Business requirements become named policies</span>
-</span></span><span class="line"><span class="cl">    <span class="n">options</span><span class="p">.</span><span class="n">AddPolicy</span><span class="p">(</span><span class="s">&#34;ViewDocuments&#34;</span><span class="p">,</span> <span class="n">policy</span> <span class="p">=&gt;</span>
-</span></span><span class="line"><span class="cl">        <span class="n">policy</span><span class="p">.</span><span class="n">RequireClaim</span><span class="p">(</span><span class="s">&#34;permission&#34;</span><span class="p">,</span> <span class="s">&#34;documents.read&#34;</span><span class="p">));</span>
-</span></span><span class="line"><span class="cl">    
-</span></span><span class="line"><span class="cl">    <span class="n">options</span><span class="p">.</span><span class="n">AddPolicy</span><span class="p">(</span><span class="s">&#34;CreateDocuments&#34;</span><span class="p">,</span> <span class="n">policy</span> <span class="p">=&gt;</span>
-</span></span><span class="line"><span class="cl">        <span class="n">policy</span><span class="p">.</span><span class="n">RequireClaim</span><span class="p">(</span><span class="s">&#34;permission&#34;</span><span class="p">,</span> <span class="s">&#34;documents.write&#34;</span><span class="p">));</span>
-</span></span><span class="line"><span class="cl">    
-</span></span><span class="line"><span class="cl">    <span class="c1">// Resource-based authorization for ownership</span>
-</span></span><span class="line"><span class="cl">    <span class="n">options</span><span class="p">.</span><span class="n">AddPolicy</span><span class="p">(</span><span class="s">&#34;EditOwnDocuments&#34;</span><span class="p">,</span> <span class="n">policy</span> <span class="p">=&gt;</span>
-</span></span><span class="line"><span class="cl">        <span class="n">policy</span><span class="p">.</span><span class="n">Requirements</span><span class="p">.</span><span class="n">Add</span><span class="p">(</span><span class="k">new</span> <span class="n">DocumentOwnershipRequirement</span><span class="p">()));</span>
-</span></span><span class="line"><span class="cl"><span class="p">});</span>
-</span></span></code></pre></div><p>This satisfies <strong>A.9.1 (Business requirements of access control)</strong> by codifying access requirements as named policies that reflect business operations, not technical role names.</p>
-
-
-
-
-<h3 id="step-2-implement-custom-authorization-handlers"><a href="/posts/access-control-aspnet-core/#step-2-implement-custom-authorization-handlers" title="Step 2: Implement Custom Authorization Handlers">Step 2: Implement Custom Authorization Handlers</a></h3>
-<p>For complex business rules, use authorization handlers:</p>
-<div class="highlight"><pre tabindex="0" class="chroma"><code class="language-csharp" data-lang="csharp"><span class="line"><span class="cl"><span class="kd">public</span> <span class="k">class</span> <span class="nc">DocumentOwnershipRequirement</span> <span class="p">:</span> <span class="n">IAuthorizationRequirement</span> <span class="p">{</span> <span class="p">}</span>
-</span></span><span class="line"><span class="cl">
-</span></span><span class="line"><span class="cl"><span class="kd">public</span> <span class="k">class</span> <span class="nc">DocumentOwnershipHandler</span> <span class="p">:</span> <span class="n">AuthorizationHandler</span><span class="p">&lt;</span><span class="n">DocumentOwnershipRequirement</span><span class="p">,</span> <span class="n">Document</span><span class="p">&gt;</span>
-</span></span><span class="line"><span class="cl"><span class="p">{</span>
-</span></span><span class="line"><span class="cl">    <span class="kd">private</span> <span class="k">readonly</span> <span class="n">ILogger</span><span class="p">&lt;</span><span class="n">DocumentOwnershipHandler</span><span class="p">&gt;</span> <span class="n">_logger</span><span class="p">;</span>
-</span></span><span class="line"><span class="cl">    
-</span></span><span class="line"><span class="cl">    <span class="kd">protected</span> <span class="kd">override</span> <span class="n">Task</span> <span class="n">HandleRequirementAsync</span><span class="p">(</span>
-</span></span><span class="line"><span class="cl">        <span class="n">AuthorizationHandlerContext</span> <span class="n">context</span><span class="p">,</span>
-</span></span><span class="line"><span class="cl">        <span class="n">DocumentOwnershipRequirement</span> <span class="n">requirement</span><span class="p">,</span>
-</span></span><span class="line"><span class="cl">        <span class="n">Document</span> <span class="n">resource</span><span class="p">)</span>
-</span></span><span class="line"><span class="cl">    <span class="p">{</span>
-</span></span><span class="line"><span class="cl">        <span class="kt">var</span> <span class="n">userId</span> <span class="p">=</span> <span class="n">context</span><span class="p">.</span><span class="n">User</span><span class="p">.</span><span class="n">FindFirst</span><span class="p">(</span><span class="n">ClaimTypes</span><span class="p">.</span><span class="n">NameIdentifier</span><span class="p">)?.</span><span class="n">Value</span><span class="p">;</span>
-</span></span><span class="line"><span class="cl">        
-</span></span><span class="line"><span class="cl">        <span class="k">if</span> <span class="p">(</span><span class="n">userId</span> <span class="p">==</span> <span class="n">resource</span><span class="p">.</span><span class="n">OwnerId</span><span class="p">)</span>
-</span></span><span class="line"><span class="cl">        <span class="p">{</span>
-</span></span><span class="line"><span class="cl">            <span class="n">context</span><span class="p">.</span><span class="n">Succeed</span><span class="p">(</span><span class="n">requirement</span><span class="p">);</span>
-</span></span><span class="line"><span class="cl">        <span class="p">}</span>
-</span></span><span class="line"><span class="cl">        <span class="k">else</span>
-</span></span><span class="line"><span class="cl">        <span class="p">{</span>
-</span></span><span class="line"><span class="cl">            <span class="c1">// A.9.4.5: Audit authorization failure</span>
-</span></span><span class="line"><span class="cl">            <span class="n">_logger</span><span class="p">.</span><span class="n">LogWarning</span><span class="p">(</span><span class="s">&#34;User {UserId} denied access to document {DocumentId}&#34;</span><span class="p">,</span>
-</span></span><span class="line"><span class="cl">                <span class="n">userId</span><span class="p">,</span> <span class="n">resource</span><span class="p">.</span><span class="n">Id</span><span class="p">);</span>
-</span></span><span class="line"><span class="cl">        <span class="p">}</span>
-</span></span><span class="line"><span class="cl">        
-</span></span><span class="line"><span class="cl">        <span class="k">return</span> <span class="n">Task</span><span class="p">.</span><span class="n">CompletedTask</span><span class="p">;</span>
-</span></span><span class="line"><span class="cl">    <span class="p">}</span>
-</span></span><span class="line"><span class="cl"><span class="p">}</span>
-</span></span></code></pre></div><p>This satisfies <strong>A.9.4.1 (Restriction of access to information)</strong> by centralizing business logic that determines access rights. Authorization decisions are made in one location, not repeated across controllers.</p>
-
-
-
-
-<h3 id="step-3-apply-policies-declaratively"><a href="/posts/access-control-aspnet-core/#step-3-apply-policies-declaratively" title="Step 3: Apply Policies Declaratively">Step 3: Apply Policies Declaratively</a></h3>
-<div class="highlight"><pre tabindex="0" class="chroma"><code class="language-csharp" data-lang="csharp"><span class="line"><span class="cl"><span class="na">[Authorize]</span>
-</span></span><span class="line"><span class="cl"><span class="kd">public</span> <span class="k">class</span> <span class="nc">DocumentsController</span> <span class="p">:</span> <span class="n">ControllerBase</span>
-</span></span><span class="line"><span class="cl"><span class="p">{</span>
-</span></span><span class="line"><span class="cl">    <span class="kd">private</span> <span class="k">readonly</span> <span class="n">IAuthorizationService</span> <span class="n">_authorizationService</span><span class="p">;</span>
-</span></span><span class="line"><span class="cl">    <span class="kd">private</span> <span class="k">readonly</span> <span class="n">ILogger</span><span class="p">&lt;</span><span class="n">DocumentsController</span><span class="p">&gt;</span> <span class="n">_logger</span><span class="p">;</span>
-</span></span><span class="line"><span class="cl"><span class="na">    
-</span></span></span><span class="line"><span class="cl"><span class="na">    [HttpGet(&#34;{id}&#34;)]</span>
-</span></span><span class="line"><span class="cl"><span class="na">    [Authorize(Policy = &#34;ViewDocuments&#34;)]</span>  <span class="c1">// Declarative policy</span>
-</span></span><span class="line"><span class="cl">    <span class="kd">public</span> <span class="kd">async</span> <span class="n">Task</span><span class="p">&lt;</span><span class="n">IActionResult</span><span class="p">&gt;</span> <span class="n">GetDocument</span><span class="p">(</span><span class="kt">int</span> <span class="n">id</span><span class="p">)</span>
-</span></span><span class="line"><span class="cl">    <span class="p">{</span>
-</span></span><span class="line"><span class="cl">        <span class="kt">var</span> <span class="n">document</span> <span class="p">=</span> <span class="k">await</span> <span class="n">_documentService</span><span class="p">.</span><span class="n">GetDocumentAsync</span><span class="p">(</span><span class="n">id</span><span class="p">);</span>
-</span></span><span class="line"><span class="cl">        <span class="k">if</span> <span class="p">(</span><span class="n">document</span> <span class="p">==</span> <span class="kc">null</span><span class="p">)</span> <span class="k">return</span> <span class="n">NotFound</span><span class="p">();</span>
-</span></span><span class="line"><span class="cl">        
-</span></span><span class="line"><span class="cl">        <span class="c1">// Resource-based authorization for ownership</span>
-</span></span><span class="line"><span class="cl">        <span class="kt">var</span> <span class="n">authResult</span> <span class="p">=</span> <span class="k">await</span> <span class="n">_authorizationService</span>
-</span></span><span class="line"><span class="cl">            <span class="p">.</span><span class="n">AuthorizeAsync</span><span class="p">(</span><span class="n">User</span><span class="p">,</span> <span class="n">document</span><span class="p">,</span> <span class="s">&#34;EditOwnDocuments&#34;</span><span class="p">);</span>
-</span></span><span class="line"><span class="cl">        
-</span></span><span class="line"><span class="cl">        <span class="k">if</span> <span class="p">(!</span><span class="n">authResult</span><span class="p">.</span><span class="n">Succeeded</span><span class="p">)</span>
-</span></span><span class="line"><span class="cl">        <span class="p">{</span>
-</span></span><span class="line"><span class="cl">            <span class="c1">// A.9.4.5: Audit authorization failure</span>
-</span></span><span class="line"><span class="cl">            <span class="n">_logger</span><span class="p">.</span><span class="n">LogWarning</span><span class="p">(</span>
-</span></span><span class="line"><span class="cl">                <span class="s">&#34;User {UserId} denied access to document {DocumentId}&#34;</span><span class="p">,</span>
-</span></span><span class="line"><span class="cl">                <span class="n">User</span><span class="p">.</span><span class="n">FindFirst</span><span class="p">(</span><span class="n">ClaimTypes</span><span class="p">.</span><span class="n">NameIdentifier</span><span class="p">)?.</span><span class="n">Value</span><span class="p">,</span> <span class="n">id</span><span class="p">);</span>
-</span></span><span class="line"><span class="cl">            <span class="k">return</span> <span class="n">Forbid</span><span class="p">();</span>
-</span></span><span class="line"><span class="cl">        <span class="p">}</span>
-</span></span><span class="line"><span class="cl">        
-</span></span><span class="line"><span class="cl">        <span class="k">return</span> <span class="n">Ok</span><span class="p">(</span><span class="n">document</span><span class="p">);</span>
-</span></span><span class="line"><span class="cl">    <span class="p">}</span>
-</span></span><span class="line"><span class="cl"><span class="na">    
-</span></span></span><span class="line"><span class="cl"><span class="na">    [HttpPost]</span>
-</span></span><span class="line"><span class="cl"><span class="na">    [Authorize(Policy = &#34;CreateDocuments&#34;)]</span>
-</span></span><span class="line"><span class="cl">    <span class="kd">public</span> <span class="kd">async</span> <span class="n">Task</span><span class="p">&lt;</span><span class="n">IActionResult</span><span class="p">&gt;</span> <span class="n">CreateDocument</span><span class="p">(</span><span class="n">CreateDocumentRequest</span> <span class="n">request</span><span class="p">)</span>
-</span></span><span class="line"><span class="cl">    <span class="p">{</span>
-</span></span><span class="line"><span class="cl">        <span class="n">_logger</span><span class="p">.</span><span class="n">LogInformation</span><span class="p">(</span><span class="s">&#34;User {UserId} creating document&#34;</span><span class="p">,</span>
-</span></span><span class="line"><span class="cl">            <span class="n">User</span><span class="p">.</span><span class="n">FindFirst</span><span class="p">(</span><span class="n">ClaimTypes</span><span class="p">.</span><span class="n">NameIdentifier</span><span class="p">)?.</span><span class="n">Value</span><span class="p">);</span>
-</span></span><span class="line"><span class="cl">        <span class="cm">/* ... */</span>
-</span></span><span class="line"><span class="cl">    <span class="p">}</span>
-</span></span><span class="line"><span class="cl"><span class="p">}</span>
-</span></span></code></pre></div>
-
-
-
-<h3 id="key-improvements"><a href="/posts/access-control-aspnet-core/#key-improvements" title="Key Improvements">Key Improvements</a></h3>
-<ol>
-<li>
-<p><strong>Centralized Policy Definition:</strong> All authorization logic lives in <code>Program.cs</code>, not scattered across controllers. When business requirements change, you update policies in one location.</p>
-</li>
-<li>
-<p><strong>Claims-Based Permissions:</strong> Instead of role strings, use permission claims (<code>documents.read</code>, <code>documents.write</code>, <code>documents.manage</code>). This separates identity (who you are) from authorization (what you can do).</p>
-</li>
-<li>
-<p><strong>Resource-Based Authorization:</strong> Use <code>IAuthorizationService</code> for dynamic checks that depend on resource properties (e.g., document ownership). This handles scenarios where static policies aren&rsquo;t sufficient.</p>
-</li>
-<li>
-<p><strong>Comprehensive Audit Logging:</strong> Every authorization decision is logged with context (user ID, resource ID, action attempted). This satisfies <strong>A.9.4.5</strong> audit requirements.</p>
-</li>
-</ol>
-
-
-
-
-<h2 id="testing-authorization-policies"><a href="/posts/access-control-aspnet-core/#testing-authorization-policies" title="Testing Authorization Policies">Testing Authorization Policies</a></h2>
-<p>ISO 27001 Control <strong>A.12.1.2</strong> requires testing of security controls. Here&rsquo;s how to verify authorization policies through automated integration tests:</p>
-<div class="highlight"><pre tabindex="0" class="chroma"><code class="language-csharp" data-lang="csharp"><span class="line"><span class="cl"><span class="kd">public</span> <span class="k">class</span> <span class="nc">DocumentAuthorizationTests</span> <span class="p">:</span> <span class="n">IClassFixture</span><span class="p">&lt;</span><span class="n">WebApplicationFactory</span><span class="p">&lt;</span><span class="n">Program</span><span class="p">&gt;&gt;</span>
-</span></span><span class="line"><span class="cl"><span class="p">{</span>
-</span></span><span class="line"><span class="cl"><span class="na">    [Fact]</span>
-</span></span><span class="line"><span class="cl">    <span class="kd">public</span> <span class="kd">async</span> <span class="n">Task</span> <span class="n">GetDocument_WithoutAuthentication_Returns401</span><span class="p">()</span>
-</span></span><span class="line"><span class="cl">    <span class="p">{</span>
-</span></span><span class="line"><span class="cl">        <span class="kt">var</span> <span class="n">client</span> <span class="p">=</span> <span class="n">_factory</span><span class="p">.</span><span class="n">CreateClient</span><span class="p">();</span>
-</span></span><span class="line"><span class="cl">        <span class="kt">var</span> <span class="n">response</span> <span class="p">=</span> <span class="k">await</span> <span class="n">client</span><span class="p">.</span><span class="n">GetAsync</span><span class="p">(</span><span class="s">&#34;/api/documents/1&#34;</span><span class="p">);</span>
-</span></span><span class="line"><span class="cl">        <span class="n">Assert</span><span class="p">.</span><span class="n">Equal</span><span class="p">(</span><span class="n">HttpStatusCode</span><span class="p">.</span><span class="n">Unauthorized</span><span class="p">,</span> <span class="n">response</span><span class="p">.</span><span class="n">StatusCode</span><span class="p">);</span>
-</span></span><span class="line"><span class="cl">    <span class="p">}</span>
-</span></span><span class="line"><span class="cl"><span class="na">    
-</span></span></span><span class="line"><span class="cl"><span class="na">    [Fact]</span>
-</span></span><span class="line"><span class="cl">    <span class="kd">public</span> <span class="kd">async</span> <span class="n">Task</span> <span class="n">GetDocument_WithoutViewPermission_Returns403</span><span class="p">()</span>
-</span></span><span class="line"><span class="cl">    <span class="p">{</span>
-</span></span><span class="line"><span class="cl">        <span class="kt">var</span> <span class="n">client</span> <span class="p">=</span> <span class="n">_factory</span><span class="p">.</span><span class="n">CreateClient</span><span class="p">();</span>
-</span></span><span class="line"><span class="cl">        <span class="n">client</span><span class="p">.</span><span class="n">DefaultRequestHeaders</span><span class="p">.</span><span class="n">Authorization</span> <span class="p">=</span> 
-</span></span><span class="line"><span class="cl">            <span class="k">new</span> <span class="n">AuthenticationHeaderValue</span><span class="p">(</span><span class="s">&#34;Bearer&#34;</span><span class="p">,</span> <span class="n">TokenWithoutReadPermission</span><span class="p">());</span>
-</span></span><span class="line"><span class="cl">        
-</span></span><span class="line"><span class="cl">        <span class="kt">var</span> <span class="n">response</span> <span class="p">=</span> <span class="k">await</span> <span class="n">client</span><span class="p">.</span><span class="n">GetAsync</span><span class="p">(</span><span class="s">&#34;/api/documents/1&#34;</span><span class="p">);</span>
-</span></span><span class="line"><span class="cl">        <span class="n">Assert</span><span class="p">.</span><span class="n">Equal</span><span class="p">(</span><span class="n">HttpStatusCode</span><span class="p">.</span><span class="n">Forbidden</span><span class="p">,</span> <span class="n">response</span><span class="p">.</span><span class="n">StatusCode</span><span class="p">);</span>
-</span></span><span class="line"><span class="cl">    <span class="p">}</span>
-</span></span><span class="line"><span class="cl"><span class="p">}</span>
-</span></span></code></pre></div>
-
-
-
-<h3 id="github-actions-integration"><a href="/posts/access-control-aspnet-core/#github-actions-integration" title="GitHub Actions Integration">GitHub Actions Integration</a></h3>
-<p>Run these tests in CI/CD to verify authorization policies before deployment:</p>
-<div class="highlight"><pre tabindex="0" class="chroma"><code class="language-yaml" data-lang="yaml"><span class="line"><span class="cl"><span class="nt">name</span><span class="p">:</span><span class="w"> </span><span class="l">Security Compliance</span><span class="w">
-</span></span></span><span class="line"><span class="cl"><span class="w">
-</span></span></span><span class="line"><span class="cl"><span class="nt">on</span><span class="p">:</span><span class="w">
-</span></span></span><span class="line"><span class="cl"><span class="w">  </span><span class="nt">pull_request</span><span class="p">:</span><span class="w">
-</span></span></span><span class="line"><span class="cl"><span class="w">    </span><span class="nt">paths</span><span class="p">:</span><span class="w">
-</span></span></span><span class="line"><span class="cl"><span class="w">      </span>- <span class="s1">&#39;src/**/*.cs&#39;</span><span class="w">
-</span></span></span><span class="line"><span class="cl"><span class="w">      </span>- <span class="s1">&#39;tests/**/*.cs&#39;</span><span class="w">
-</span></span></span><span class="line"><span class="cl"><span class="w">
-</span></span></span><span class="line"><span class="cl"><span class="nt">jobs</span><span class="p">:</span><span class="w">
-</span></span></span><span class="line"><span class="cl"><span class="w">  </span><span class="nt">authorization-tests</span><span class="p">:</span><span class="w">
-</span></span></span><span class="line"><span class="cl"><span class="w">    </span><span class="nt">runs-on</span><span class="p">:</span><span class="w"> </span><span class="l">ubuntu-latest</span><span class="w">
-</span></span></span><span class="line"><span class="cl"><span class="w">    
-</span></span></span><span class="line"><span class="cl"><span class="w">    </span><span class="nt">steps</span><span class="p">:</span><span class="w">
-</span></span></span><span class="line"><span class="cl"><span class="w">      </span>- <span class="nt">uses</span><span class="p">:</span><span class="w"> </span><span class="l">actions/checkout@v4</span><span class="w">
-</span></span></span><span class="line"><span class="cl"><span class="w">      
-</span></span></span><span class="line"><span class="cl"><span class="w">      </span>- <span class="nt">name</span><span class="p">:</span><span class="w"> </span><span class="l">Setup .NET</span><span class="w">
-</span></span></span><span class="line"><span class="cl"><span class="w">        </span><span class="nt">uses</span><span class="p">:</span><span class="w"> </span><span class="l">actions/setup-dotnet@v4</span><span class="w">
-</span></span></span><span class="line"><span class="cl"><span class="w">        </span><span class="nt">with</span><span class="p">:</span><span class="w">
-</span></span></span><span class="line"><span class="cl"><span class="w">          </span><span class="nt">dotnet-version</span><span class="p">:</span><span class="w"> </span><span class="s1">&#39;9.0.x&#39;</span><span class="w">
-</span></span></span><span class="line"><span class="cl"><span class="w">      
-</span></span></span><span class="line"><span class="cl"><span class="w">      </span>- <span class="nt">name</span><span class="p">:</span><span class="w"> </span><span class="l">Run Authorization Tests</span><span class="w">
-</span></span></span><span class="line"><span class="cl"><span class="w">        </span><span class="nt">run</span><span class="p">:</span><span class="w"> </span><span class="l">dotnet test --filter &#34;Category=Authorization&#34; --logger &#34;trx;LogFileName=authorization-results.trx&#34;</span><span class="w">
-</span></span></span><span class="line"><span class="cl"><span class="w">      
-</span></span></span><span class="line"><span class="cl"><span class="w">      </span>- <span class="nt">name</span><span class="p">:</span><span class="w"> </span><span class="l">Publish Test Results</span><span class="w">
-</span></span></span><span class="line"><span class="cl"><span class="w">        </span><span class="nt">if</span><span class="p">:</span><span class="w"> </span><span class="l">always()</span><span class="w">
-</span></span></span><span class="line"><span class="cl"><span class="w">        </span><span class="nt">uses</span><span class="p">:</span><span class="w"> </span><span class="l">EnricoMi/publish-unit-test-result-action@v2</span><span class="w">
-</span></span></span><span class="line"><span class="cl"><span class="w">        </span><span class="nt">with</span><span class="p">:</span><span class="w">
-</span></span></span><span class="line"><span class="cl"><span class="w">          </span><span class="nt">files</span><span class="p">:</span><span class="w"> </span><span class="s1">&#39;**/authorization-results.trx&#39;</span><span class="w">
-</span></span></span></code></pre></div><p>This satisfies <strong>A.12.1.2 (Testing of security controls)</strong> by automating verification that access controls function as intended.</p>
-
-
-
-
-<h2 id="health-checks-for-authentication-services"><a href="/posts/access-control-aspnet-core/#health-checks-for-authentication-services" title="Health Checks for Authentication Services">Health Checks for Authentication Services</a></h2>
-<p>ISO 27001 Control <strong>A.17.1.1</strong> requires monitoring availability of critical services. Authentication is a critical service. Here&rsquo;s how to monitor it:</p>
-<div class="highlight"><pre tabindex="0" class="chroma"><code class="language-csharp" data-lang="csharp"><span class="line"><span class="cl"><span class="c1">// Program.cs</span>
-</span></span><span class="line"><span class="cl"><span class="n">builder</span><span class="p">.</span><span class="n">Services</span><span class="p">.</span><span class="n">AddHealthChecks</span><span class="p">()</span>
-</span></span><span class="line"><span class="cl">    <span class="p">.</span><span class="n">AddCheck</span><span class="p">&lt;</span><span class="n">AuthenticationServiceHealthCheck</span><span class="p">&gt;(</span><span class="s">&#34;authentication&#34;</span><span class="p">);</span>
-</span></span><span class="line"><span class="cl">
-</span></span><span class="line"><span class="cl"><span class="kd">public</span> <span class="k">class</span> <span class="nc">AuthenticationServiceHealthCheck</span> <span class="p">:</span> <span class="n">IHealthCheck</span>
-</span></span><span class="line"><span class="cl"><span class="p">{</span>
-</span></span><span class="line"><span class="cl">    <span class="kd">private</span> <span class="k">readonly</span> <span class="n">IConfiguration</span> <span class="n">_configuration</span><span class="p">;</span>
-</span></span><span class="line"><span class="cl">    <span class="kd">private</span> <span class="k">readonly</span> <span class="n">HttpClient</span> <span class="n">_httpClient</span><span class="p">;</span>
-</span></span><span class="line"><span class="cl">    
-</span></span><span class="line"><span class="cl">    <span class="kd">public</span> <span class="kd">async</span> <span class="n">Task</span><span class="p">&lt;</span><span class="n">HealthCheckResult</span><span class="p">&gt;</span> <span class="n">CheckHealthAsync</span><span class="p">(</span>
-</span></span><span class="line"><span class="cl">        <span class="n">HealthCheckContext</span> <span class="n">context</span><span class="p">,</span>
-</span></span><span class="line"><span class="cl">        <span class="n">CancellationToken</span> <span class="n">cancellationToken</span> <span class="p">=</span> <span class="k">default</span><span class="p">)</span>
-</span></span><span class="line"><span class="cl">    <span class="p">{</span>
-</span></span><span class="line"><span class="cl">        <span class="kt">var</span> <span class="n">authEndpoint</span> <span class="p">=</span> <span class="n">_configuration</span><span class="p">[</span><span class="s">&#34;Authentication:Authority&#34;</span><span class="p">];</span>
-</span></span><span class="line"><span class="cl">        
-</span></span><span class="line"><span class="cl">        <span class="k">try</span>
-</span></span><span class="line"><span class="cl">        <span class="p">{</span>
-</span></span><span class="line"><span class="cl">            <span class="kt">var</span> <span class="n">response</span> <span class="p">=</span> <span class="k">await</span> <span class="n">_httpClient</span><span class="p">.</span><span class="n">GetAsync</span><span class="p">(</span>
-</span></span><span class="line"><span class="cl">                <span class="s">$&#34;{authEndpoint}/.well-known/openid-configuration&#34;</span><span class="p">,</span>
-</span></span><span class="line"><span class="cl">                <span class="n">cancellationToken</span><span class="p">);</span>
-</span></span><span class="line"><span class="cl">            
-</span></span><span class="line"><span class="cl">            <span class="k">return</span> <span class="n">response</span><span class="p">.</span><span class="n">IsSuccessStatusCode</span>
-</span></span><span class="line"><span class="cl">                <span class="p">?</span> <span class="n">HealthCheckResult</span><span class="p">.</span><span class="n">Healthy</span><span class="p">()</span>
-</span></span><span class="line"><span class="cl">                <span class="p">:</span> <span class="n">HealthCheckResult</span><span class="p">.</span><span class="n">Degraded</span><span class="p">(</span><span class="s">$&#34;Status: {response.StatusCode}&#34;</span><span class="p">);</span>
-</span></span><span class="line"><span class="cl">        <span class="p">}</span>
-</span></span><span class="line"><span class="cl">        <span class="k">catch</span> <span class="p">(</span><span class="n">Exception</span> <span class="n">ex</span><span class="p">)</span>
-</span></span><span class="line"><span class="cl">        <span class="p">{</span>
-</span></span><span class="line"><span class="cl">            <span class="k">return</span> <span class="n">HealthCheckResult</span><span class="p">.</span><span class="n">Unhealthy</span><span class="p">(</span><span class="s">&#34;Authentication unavailable&#34;</span><span class="p">,</span> <span class="n">ex</span><span class="p">);</span>
-</span></span><span class="line"><span class="cl">        <span class="p">}</span>
-</span></span><span class="line"><span class="cl">    <span class="p">}</span>
-</span></span><span class="line"><span class="cl"><span class="p">}</span>
-</span></span><span class="line"><span class="cl">
-</span></span><span class="line"><span class="cl"><span class="c1">// Expose endpoint</span>
-</span></span><span class="line"><span class="cl"><span class="n">app</span><span class="p">.</span><span class="n">MapHealthChecks</span><span class="p">(</span><span class="s">&#34;/health&#34;</span><span class="p">);</span>
-</span></span></code></pre></div><p>This enables external monitoring systems to verify authentication service availability, satisfying operational monitoring requirements.</p>
-
-
-
-
-<h2 id="mapping-iso-controls-to-implementation"><a href="/posts/access-control-aspnet-core/#mapping-iso-controls-to-implementation" title="Mapping ISO Controls to Implementation">Mapping ISO Controls to Implementation</a></h2>
-<p>Here&rsquo;s how policy-based authorization satisfies specific ISO 27001 requirements:</p>
-<table>
-	<thead>
-			<tr>
-					<th>ISO Control</th>
-					<th>Requirement</th>
-					<th>Implementation</th>
-			</tr>
-	</thead>
-	<tbody>
-			<tr>
-					<td><strong>A.9.1.1</strong></td>
-					<td>Access control policy</td>
-					<td>Centralized policy definitions in <code>Program.cs</code></td>
-			</tr>
-			<tr>
-					<td><strong>A.9.2.1</strong></td>
-					<td>User access provisioning</td>
-					<td>Claims-based permissions managed via identity provider</td>
-			</tr>
-			<tr>
-					<td><strong>A.9.2.2</strong></td>
-					<td>User access rights management</td>
-					<td>Permission claims reviewed and updated independently of code</td>
-			</tr>
-			<tr>
-					<td><strong>A.9.4.1</strong></td>
-					<td>Information access restriction</td>
-					<td><code>[Authorize(Policy = &quot;...&quot;)]</code> attributes enforce policy</td>
-			</tr>
-			<tr>
-					<td><strong>A.9.4.5</strong></td>
-					<td>Access control to program source code</td>
-					<td>Resource-based authorization with <code>IAuthorizationService</code></td>
-			</tr>
-			<tr>
-					<td><strong>A.12.1.2</strong></td>
-					<td>Testing of security controls</td>
-					<td>Automated integration tests verify authorization logic</td>
-			</tr>
-			<tr>
-					<td><strong>A.12.4.1</strong></td>
-					<td>Event logging</td>
-					<td>Comprehensive audit logs of authorization decisions</td>
-			</tr>
-			<tr>
-					<td><strong>A.17.1.1</strong></td>
-					<td>Continuity capabilities</td>
-					<td>Health checks monitor authentication service availability</td>
-			</tr>
-	</tbody>
-</table>
-
-
-
-
-<h2 id="what-this-means-for-your-team"><a href="/posts/access-control-aspnet-core/#what-this-means-for-your-team" title="What This Means for Your Team">What This Means for Your Team</a></h2>
-<p>If you&rsquo;re building ASP.NET Core applications that need to satisfy ISO 27001 compliance:</p>
-<ol>
-<li>
-<p><strong>Stop using role strings in business logic.</strong> They scatter authorization decisions across your codebase, making audits painful and policy changes risky.</p>
-</li>
-<li>
-<p><strong>Define authorization policies that map to business operations.</strong> <code>&quot;ViewDocuments&quot;</code> is clearer than checking whether <code>User.IsInRole(&quot;DocumentReader&quot;)</code> — though you&rsquo;ll need both policies and resource-based checks for complex scenarios.</p>
-</li>
-<li>
-<p><strong>Use claims for permissions, not roles.</strong> Roles represent groups. Permissions represent capabilities. ISO 27001 cares about capabilities.</p>
-</li>
-<li>
-<p><strong>Implement comprehensive audit logging.</strong> Every authorization failure must be logged with sufficient context to reconstruct what happened and why.</p>
-</li>
-<li>
-<p><strong>Test your authorization policies.</strong> Write integration tests that verify policies work correctly. Run them in CI/CD before deployment.</p>
-</li>
-<li>
-<p><strong>Monitor authentication service availability.</strong> Health checks aren&rsquo;t optional. They&rsquo;re how you demonstrate operational monitoring.</p>
-</li>
-</ol>
-<p>Authentication proves identity. Authorization enforces access rights. ISO/IEC 27001 Control A.9 requires both.</p>
-<p>The gap between <code>[Authorize]</code> and actual access control is where I find compliance violations in every audit. Policy-based authorization closes that gap — when you map policies to business operations, not developer convenience.</p>
 ]]></content>
   </entry>
 </feed>
