@@ -5,7 +5,7 @@
   <link href="https://daily-devops.net/tags/plugins/feed.atom" rel="self" type="application/atom+xml"/>
   <link href="https://daily-devops.net/tags/plugins/" rel="alternate" type="text/html"/>
   <id>https://daily-devops.net/tags/plugins/feed.atom</id>
-  <updated>2026-07-09T17:09:08+02:00</updated>
+  <updated>2026-12-30T00:21:07+01:00</updated>
   <icon>https://daily-devops.net/images/logo_hu_efe31aa741c829b7.png</icon>
   <logo>https://daily-devops.net/images/logo_hu_efe31aa741c829b7.png</logo>
   <rights>© 2026 Daily DevOps &amp; .NET</rights>
@@ -14,7 +14,7 @@
     <link href="https://daily-devops.net/posts/efcore-excludefrommigrations-2-the-solution/" rel="alternate" type="text/html"/>
     <id>https://daily-devops.net/posts/efcore-excludefrommigrations-2-the-solution/</id>
     <published>2026-07-09T17:00:00+02:00</published>
-    <updated>2026-07-09T17:09:08+02:00</updated>
+    <updated>2026-12-30T00:21:07+01:00</updated>
     <summary>ExcludeFromMigrations keeps plugin entities queryable in the host while stripping migration ownership. The full three-layer architecture and the FK gotcha.</summary>
     <author>
       <name>Martin Stühmer</name><email>martin@daily-devops.net</email>
@@ -48,7 +48,7 @@
 
 
 <h2 id="the-fk-navigation-gotcha"><a href="https://daily-devops.net/posts/efcore-excludefrommigrations-2-the-solution/#the-fk-navigation-gotcha" title="The FK Navigation Gotcha">The FK Navigation Gotcha</a></h2>
-<p>Here is where developers hit the wall. EF Core GitHub issue <a href="https://github.com/dotnet/efcore/issues/23639" target="_blank" rel="noopener external noreferrer">#23639</a> describes the behavior: when the host <code>DbContext</code> has a <strong>configured navigation property</strong> pointing at an excluded entity, EF Core regenerates <code>DROP FOREIGN KEY</code> and <code>ADD FOREIGN KEY</code> operations on every subsequent migration, even when nothing has changed. The migration diff incorrectly thinks the FK (foreign key) needs recreation.</p>
+<p>Here is where developers hit the wall. EF Core GitHub issue <a href="https://github.com/dotnet/efcore/issues/23639" target="_blank" rel="noopener external noreferrer">#23639</a> describes how it started: when the host <code>DbContext</code> has a <strong>configured navigation property</strong> pointing at an excluded entity, early EF Core 5.0 releases regenerated <code>DROP FOREIGN KEY</code> and <code>ADD FOREIGN KEY</code> operations on every subsequent migration, even when nothing had changed. That bug was fixed in 5.0.2. The coupling behind it remains: if the host table holds the FK (foreign key), for example <code>LatestPostId</code>, the host migration creates a constraint to <code>blog.Posts</code>, which must then already exist. With a collection navigation as below, the host model expects a <code>PageId</code> column that only the plugin can create.</p>
 <p>The fix is unambiguous: <strong>do not configure navigation properties across context boundaries</strong>. The host context should reference plugin entities by foreign key column value only. The entity type stays in the model for queries, but no relationship is configured.</p>
 <div class="highlight"><pre tabindex="0" class="chroma"><code class="language-csharp" data-lang="csharp"><span class="line"><span class="cl"><span class="c1">// Bad: navigation property across context boundary</span>
 </span></span><span class="line"><span class="cl"><span class="kd">public</span> <span class="k">class</span> <span class="nc">Page</span>
@@ -130,7 +130,7 @@
 </span></span><span class="line"><span class="cl">        <span class="k">return</span> <span class="k">new</span> <span class="n">BlogPluginDbContext</span><span class="p">(</span><span class="n">options</span><span class="p">);</span>
 </span></span><span class="line"><span class="cl">    <span class="p">}</span>
 </span></span><span class="line"><span class="cl"><span class="p">}</span>
-</span></span></code></pre></div><p>The <code>MigrationsHistoryTable</code> call is not optional. By default, every EF context writes applied migrations to <code>__EFMigrationsHistory</code> in the default schema. If both the host and the plugin share a database, they collide on that table: the host sees plugin migration entries and vice versa, producing false &ldquo;already applied&rdquo; errors on deployment. Isolating the history table per context keeps each migration ledger clean and independent.</p>
+</span></span></code></pre></div><p>The <code>MigrationsHistoryTable</code> call belongs in every plugin context. By default, every EF context writes applied migrations to <code>__EFMigrationsHistory</code> in the default schema. If both the host and the plugin share a database, they also share that table: the host sees plugin migration entries and vice versa. EF Core matches entries by migration ID, so migrations still apply correctly, but the ledger mixes both timelines and an uninstall has to pick the plugin&rsquo;s rows out of it. Isolating the history table per context keeps each migration ledger clean and independent.</p>
 <p>Plugin migrations run from the plugin project:</p>
 <div class="highlight"><pre tabindex="0" class="chroma"><code class="language-powershell" data-lang="powershell"><span class="line"><span class="cl"><span class="n">dotnet</span> <span class="n">ef</span> <span class="n">migrations</span> <span class="n">add</span> <span class="n">InitialBlogSchema</span> <span class="p">-</span><span class="n">-context</span> <span class="n">BlogPluginDbContext</span> <span class="p">`</span>
 </span></span><span class="line"><span class="cl">  <span class="p">-</span><span class="n">-project</span> <span class="n">BlogPlugin</span><span class="p">.</span><span class="py">Migrations</span>
@@ -190,7 +190,7 @@
 </span></span><span class="line"><span class="cl"><span class="k">await</span> <span class="n">scope</span><span class="p">.</span><span class="n">ServiceProvider</span>
 </span></span><span class="line"><span class="cl">    <span class="p">.</span><span class="n">GetRequiredService</span><span class="p">&lt;</span><span class="n">BlogPluginDbContext</span><span class="p">&gt;()</span>
 </span></span><span class="line"><span class="cl">    <span class="p">.</span><span class="n">Database</span><span class="p">.</span><span class="n">MigrateAsync</span><span class="p">();</span>
-</span></span></code></pre></div><p>For plugin seed data, prefer EF Core 9&rsquo;s <code>UseSeeding</code> over <code>HasData</code>. <code>HasData</code> embeds seed records in migrations, which creates timeline ordering conflicts between contexts when they share a database. <code>UseSeeding</code> runs after <code>MigrateAsync</code> and is decoupled from migration history entirely:</p>
+</span></span></code></pre></div><p>For plugin seed data, prefer EF Core 9&rsquo;s <code>UseSeeding</code> over <code>HasData</code>. <code>HasData</code> embeds seed records in migrations, which creates timeline ordering conflicts between contexts when they share a database. <code>UseSeeding</code> runs after <code>Migrate</code> and <code>dotnet ef database update</code>, <code>UseAsyncSeeding</code> runs after <code>MigrateAsync</code>, and both are decoupled from migration history entirely. Register both, because <code>MigrateAsync</code> throws an <code>InvalidOperationException</code> if only <code>UseSeeding</code> is configured:</p>
 <div class="highlight"><pre tabindex="0" class="chroma"><code class="language-csharp" data-lang="csharp"><span class="line"><span class="cl"><span class="n">services</span><span class="p">.</span><span class="n">AddDbContext</span><span class="p">&lt;</span><span class="n">BlogPluginDbContext</span><span class="p">&gt;(</span><span class="n">options</span> <span class="p">=&gt;</span>
 </span></span><span class="line"><span class="cl">    <span class="n">options</span>
 </span></span><span class="line"><span class="cl">        <span class="p">.</span><span class="n">UseSqlServer</span><span class="p">(</span><span class="n">connectionString</span><span class="p">)</span>
@@ -199,6 +199,12 @@
 </span></span><span class="line"><span class="cl">            <span class="k">if</span> <span class="p">(!</span><span class="n">context</span><span class="p">.</span><span class="n">Set</span><span class="p">&lt;</span><span class="n">BlogCategory</span><span class="p">&gt;().</span><span class="n">Any</span><span class="p">())</span>
 </span></span><span class="line"><span class="cl">                <span class="n">context</span><span class="p">.</span><span class="n">Set</span><span class="p">&lt;</span><span class="n">BlogCategory</span><span class="p">&gt;().</span><span class="n">Add</span><span class="p">(</span><span class="k">new</span> <span class="n">BlogCategory</span> <span class="p">{</span> <span class="n">Name</span> <span class="p">=</span> <span class="s">&#34;General&#34;</span> <span class="p">});</span>
 </span></span><span class="line"><span class="cl">            <span class="n">context</span><span class="p">.</span><span class="n">SaveChanges</span><span class="p">();</span>
+</span></span><span class="line"><span class="cl">        <span class="p">})</span>
+</span></span><span class="line"><span class="cl">        <span class="p">.</span><span class="n">UseAsyncSeeding</span><span class="p">(</span><span class="kd">async</span> <span class="p">(</span><span class="n">context</span><span class="p">,</span> <span class="n">_</span><span class="p">,</span> <span class="n">ct</span><span class="p">)</span> <span class="p">=&gt;</span>
+</span></span><span class="line"><span class="cl">        <span class="p">{</span>
+</span></span><span class="line"><span class="cl">            <span class="k">if</span> <span class="p">(!</span><span class="k">await</span> <span class="n">context</span><span class="p">.</span><span class="n">Set</span><span class="p">&lt;</span><span class="n">BlogCategory</span><span class="p">&gt;().</span><span class="n">AnyAsync</span><span class="p">(</span><span class="n">ct</span><span class="p">))</span>
+</span></span><span class="line"><span class="cl">                <span class="n">context</span><span class="p">.</span><span class="n">Set</span><span class="p">&lt;</span><span class="n">BlogCategory</span><span class="p">&gt;().</span><span class="n">Add</span><span class="p">(</span><span class="k">new</span> <span class="n">BlogCategory</span> <span class="p">{</span> <span class="n">Name</span> <span class="p">=</span> <span class="s">&#34;General&#34;</span> <span class="p">});</span>
+</span></span><span class="line"><span class="cl">            <span class="k">await</span> <span class="n">context</span><span class="p">.</span><span class="n">SaveChangesAsync</span><span class="p">(</span><span class="n">ct</span><span class="p">);</span>
 </span></span><span class="line"><span class="cl">        <span class="p">}));</span>
 </span></span></code></pre></div>
 
@@ -269,7 +275,7 @@
     <link href="https://daily-devops.net/posts/efcore-excludefrommigrations-1-the-problem/" rel="alternate" type="text/html"/>
     <id>https://daily-devops.net/posts/efcore-excludefrommigrations-1-the-problem/</id>
     <published>2026-07-07T23:00:00+02:00</published>
-    <updated>2026-07-07T23:06:03+02:00</updated>
+    <updated>2026-12-30T00:21:07+01:00</updated>
     <summary>When a host DbContext discovers plugin entities, it hijacks their migrations. Here is why EF Core entity discovery causes this and what breaks.</summary>
     <author>
       <name>Martin Stühmer</name><email>martin@daily-devops.net</email>
@@ -311,7 +317,7 @@
 <p>Once the host migration owns plugin tables, you are dealing with three distinct failure modes, each painful in its own way.</p>
 <p><strong>Duplicate schema creation.</strong> The plugin ships its own <code>DbContext</code> with its own migrations. When the plugin&rsquo;s migrations run, they attempt to create <code>blog.Posts</code>. The host already created it. The migration fails with a &ldquo;table already exists&rdquo; error, or worse, silently produces inconsistent state depending on how your deployment pipeline handles idempotency.</p>
 <p><strong>Schema drift.</strong> The plugin&rsquo;s team adds a column to <code>Post</code>. They create a plugin migration. The host knows nothing about this column. It has its own snapshot, its own view of <code>Post</code> from whenever it first discovered the entity. The host migration model and the plugin migration model diverge. Now adding any unrelated host migration produces incorrect diff output, and the plugin schema change is either duplicated or lost depending on which context runs first.</p>
-<p><strong>Orphaned migration history.</strong> The customer uninstalls the blog plugin. From a database perspective, the plugin tables should be removable. But those <code>CREATE TABLE</code> statements live in the host&rsquo;s migration history. You cannot cleanly roll back the plugin tables without touching the host migration timeline. And if you do touch the host migration timeline in a running production system, you risk breaking applied migration records for every deployed instance. The next deploy after an uninstall attempt is where this surfaces: the pipeline reapplies host migrations, expects <code>blog.Posts</code> to exist because the snapshot says so, and either fails outright or silently recreates a table the customer just removed.</p>
+<p><strong>Orphaned migration history.</strong> The customer uninstalls the blog plugin. From a database perspective, the plugin tables should be removable. But those <code>CREATE TABLE</code> statements live in the host&rsquo;s migration history. You cannot cleanly roll back the plugin tables without touching the host migration timeline. And if you do touch the host migration timeline in a running production system, you risk breaking applied migration records for every deployed instance. The next host migration after an uninstall attempt is where this surfaces: migrations already recorded as applied do not run again, so any new host migration that alters <code>blog.Posts</code> fails because the table is gone, while every fresh database gets a table the customer never asked for.</p>
 <p>These three failure modes share a root cause: <strong>the host migration timeline is coupled to the plugin&rsquo;s schema</strong>. Every change the plugin needs to make requires either coordination with the host migration sequence, or a workaround that increases complexity with every iteration.</p>
 
 
@@ -333,6 +339,7 @@
 </span></span><span class="line"><span class="cl">    <span class="kd">protected</span> <span class="kd">override</span> <span class="k">void</span> <span class="n">OnModelCreating</span><span class="p">(</span><span class="n">ModelBuilder</span> <span class="n">modelBuilder</span><span class="p">)</span>
 </span></span><span class="line"><span class="cl">    <span class="p">{</span>
 </span></span><span class="line"><span class="cl">        <span class="n">modelBuilder</span><span class="p">.</span><span class="n">HasDefaultSchema</span><span class="p">(</span><span class="s">&#34;cms&#34;</span><span class="p">);</span>
+</span></span><span class="line"><span class="cl">        <span class="n">modelBuilder</span><span class="p">.</span><span class="n">Entity</span><span class="p">&lt;</span><span class="n">Post</span><span class="p">&gt;().</span><span class="n">ToTable</span><span class="p">(</span><span class="s">&#34;Posts&#34;</span><span class="p">,</span> <span class="s">&#34;blog&#34;</span><span class="p">);</span> <span class="c1">// the plugin&#39;s schema</span>
 </span></span><span class="line"><span class="cl">    <span class="p">}</span>
 </span></span><span class="line"><span class="cl"><span class="p">}</span>
 </span></span></code></pre></div>
@@ -381,7 +388,7 @@
 <ol>
 <li>Keep the entity in the model and accept permanent coupling to the plugin&rsquo;s schema</li>
 <li>Surgically remove the entity from both the migration file and <code>CmsDbContextModelSnapshot.cs</code>, a manual edit that is easy to get wrong and leaves the history in an inconsistent state</li>
-<li>Use <code>ExcludeFromMigrations()</code> before the entity ever enters the snapshot, which prevents DDL ownership from being recorded in the first place</li>
+<li>Use <code>ExcludeFromMigrations()</code>, ideally before the entity ever enters the snapshot, which prevents DDL ownership from being recorded in the first place. Added later it still works: the next migration is empty, the snapshot marks the table as excluded, and no <code>DROP TABLE</code> is generated. Only the old <code>CREATE TABLE</code> stays in the migration history</li>
 </ol>
 <p>The third option is the only one that scales across multiple plugins and multiple schema versions. Once the snapshot contains a CREATE TABLE for a plugin table, you are already in recovery mode. The clean path is to never let it get there.</p>
 

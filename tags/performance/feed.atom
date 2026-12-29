@@ -5,7 +5,7 @@
   <link href="https://daily-devops.net/tags/performance/feed.atom" rel="self" type="application/atom+xml"/>
   <link href="https://daily-devops.net/tags/performance/" rel="alternate" type="text/html"/>
   <id>https://daily-devops.net/tags/performance/feed.atom</id>
-  <updated>2026-11-26T17:06:29+01:00</updated>
+  <updated>2026-12-30T00:21:10+01:00</updated>
   <icon>https://daily-devops.net/images/logo_hu_efe31aa741c829b7.png</icon>
   <logo>https://daily-devops.net/images/logo_hu_efe31aa741c829b7.png</logo>
   <rights>© 2026 Daily DevOps &amp; .NET</rights>
@@ -760,7 +760,7 @@
     <link href="https://daily-devops.net/posts/dotnet-11-performance-ai-services/" rel="alternate" type="text/html"/>
     <id>https://daily-devops.net/posts/dotnet-11-performance-ai-services/</id>
     <published>2026-09-24T17:00:00+02:00</published>
-    <updated>2026-09-22T07:34:49+02:00</updated>
+    <updated>2026-12-30T00:21:07+01:00</updated>
     <summary>.NET 11&#39;s runtime async, leaner JIT output, and fewer bounds checks cut tail latency and instance count for inference gateways and embedding pipelines.
 </summary>
     <author>
@@ -812,7 +812,7 @@
 </span></span></code></pre></div><p>No new C# syntax, no <code>LangVersion=preview</code> requirement. Most of the in-box shared framework, including large parts of ASP.NET Core, already ships built this way in .NET 11. Your own application code has to opt in explicitly, and the feature is expected to become the default in .NET 12.</p>
 <p>Two results from the Microsoft benchmarks are directly relevant to inference-adjacent services:</p>
 <ul>
-<li>A ten-method async chain shrinks from 10,752 bytes to 5,632 bytes of generated code, roughly 48 percent smaller. That is not a runtime speedup by itself, but smaller generated code means less to JIT, less to keep resident, and fewer state machine allocations per call in a chain of <code>await</code>s, which is precisely the shape of a typical &ldquo;receive request, validate, call model client, stream response&rdquo; pipeline.</li>
+<li>A ten-method async chain shrinks from 10,752 bytes to 5,632 bytes of compiled assembly (the DLL, not machine code), roughly 48 percent smaller. That is not a runtime speedup by itself, but smaller assemblies mean less IL and metadata to load, less to keep resident, and fewer state machine allocations per call in a chain of <code>await</code>s, which is precisely the shape of a typical &ldquo;receive request, validate, call model client, stream response&rdquo; pipeline.</li>
 <li>Exception handling across a 30-layer-deep async chain drops from 65.974 microseconds to 11.254 microseconds, with roughly 90 percent less allocation. Traditional compiler-lowered async rethrows an exception at every <code>await</code> boundary it crosses; runtime async throws once.</li>
 </ul>
 <p>That second number is the one I keep coming back to. A typical gateway sitting in front of a model stacks middleware, <code>HttpClient</code> handlers, resilience policies, and your own service layers between the incoming HTTP request and the outbound call, deep enough that the per-boundary rethrow multiplier is real, not theoretical. Every canceled client connection today pays for an exception that gets thrown and rethrown at each of those layers. Runtime async collapses that to a single throw. If cancellation is your steady state, this is not a micro-optimization, it is a fix for a cost you were paying on nearly every request.</p>
@@ -832,7 +832,7 @@
 
 <h2 id="bounds-check-elimination-the-part-that-touches-your-tokenization-loop"><a href="https://daily-devops.net/posts/dotnet-11-performance-ai-services/#bounds-check-elimination-the-part-that-touches-your-tokenization-loop" title="Bounds-Check Elimination: The Part That Touches Your Tokenization Loop">Bounds-Check Elimination: The Part That Touches Your Tokenization Loop</a></h2>
 <p>If your service does its own pre-processing, tokenization, chunking, sliding-window construction, or vector math over embeddings, it is very likely operating over <code>Span&lt;T&gt;</code> or arrays in tight loops. .NET 11&rsquo;s JIT gets noticeably better at proving array and span accesses are safe without a runtime bounds check, including consolidating multiple checks into a single guard for loops that touch several elements at once.</p>
-<p>You do not need to write anything special to get whatever the JIT can prove here. The loop below is the shape of code this work targets, a bounds-guarded index over a span inside a tight loop, and it compiles unchanged against <code>net11.0</code>:</p>
+<p>You do not need to write anything special to get whatever the JIT can prove here. The loop below, a bounds-guarded index over a span inside a tight loop, already runs without per-element checks on .NET 10. .NET 11 extends the same treatment to more complex index patterns:</p>
 <div class="highlight"><pre tabindex="0" class="chroma"><code class="language-csharp" data-lang="csharp"><span class="line"><span class="cl"><span class="c1">// Cosine similarity over two normalized embedding vectors.</span>
 </span></span><span class="line"><span class="cl"><span class="c1">// No bounds-check elimination code required: the JIT does this for you.</span>
 </span></span><span class="line"><span class="cl"><span class="kd">static</span> <span class="kt">float</span> <span class="n">DotProduct</span><span class="p">(</span><span class="n">ReadOnlySpan</span><span class="p">&lt;</span><span class="kt">float</span><span class="p">&gt;</span> <span class="n">a</span><span class="p">,</span> <span class="n">ReadOnlySpan</span><span class="p">&lt;</span><span class="kt">float</span><span class="p">&gt;</span> <span class="n">b</span><span class="p">)</span>
@@ -890,7 +890,7 @@
     <link href="https://daily-devops.net/posts/dotnet-11-jit-internals/" rel="alternate" type="text/html"/>
     <id>https://daily-devops.net/posts/dotnet-11-jit-internals/</id>
     <published>2026-09-22T17:00:00+02:00</published>
-    <updated>2026-09-22T20:43:03+02:00</updated>
+    <updated>2026-12-30T00:21:07+01:00</updated>
     <summary>A deep dive into .NET 11 RC JIT internals: guarded devirtualization, wider escape analysis, delegate layout, and sharper bounds-check elimination.</summary>
     <author>
       <name>Martin Stühmer</name><email>martin@daily-devops.net</email>
@@ -984,21 +984,19 @@
 
 <h3 id="new-range-analysis-strategies"><a href="https://daily-devops.net/posts/dotnet-11-jit-internals/#new-range-analysis-strategies" title="New Range-Analysis Strategies">New Range-Analysis Strategies</a></h3>
 <p><strong>Range analysis via inequality assertions.</strong> <a href="https://github.com/dotnet/runtime/pull/121273" target="_blank" rel="noopener external noreferrer">dotnet/runtime#121273</a> lets the JIT tighten a value&rsquo;s provable range using <code>!= constant</code> assertions, not just <code>&lt;</code> or <code>&lt;=</code>. C# list patterns benefit directly:</p>
-<div class="highlight"><pre tabindex="0" class="chroma"><code class="language-csharp" data-lang="csharp"><span class="line"><span class="cl"><span class="k">if</span> <span class="p">(</span><span class="n">input</span> <span class="k">is</span> <span class="p">[</span><span class="sc">&#39;:&#39;</span><span class="p">,</span> <span class="k">not</span> <span class="sc">&#39;:&#39;</span><span class="p">,</span> <span class="p">..])</span>
+<div class="highlight"><pre tabindex="0" class="chroma"><code class="language-csharp" data-lang="csharp"><span class="line"><span class="cl"><span class="k">if</span> <span class="p">(</span><span class="n">input</span> <span class="k">is</span> <span class="p">[]</span> <span class="k">or</span> <span class="p">[</span><span class="sc">&#39;:&#39;</span><span class="p">]</span> <span class="k">or</span> <span class="p">[</span><span class="sc">&#39;:&#39;</span><span class="p">,</span> <span class="k">not</span> <span class="sc">&#39;:&#39;</span><span class="p">,</span> <span class="p">..])</span>
 </span></span><span class="line"><span class="cl"><span class="p">{</span>
-</span></span><span class="line"><span class="cl">    <span class="c1">// both indexed accesses are now provably in range</span>
+</span></span><span class="line"><span class="cl">    <span class="c1">// all indexed accesses are now provably in range</span>
 </span></span><span class="line"><span class="cl"><span class="p">}</span>
-</span></span></code></pre></div><p><strong>Same-block assertion propagation.</strong> <a href="https://github.com/dotnet/runtime/pull/121527" target="_blank" rel="noopener external noreferrer">dotnet/runtime#121527</a> tracks a bounds check&rsquo;s success within a single basic block, so a second access to the same index later in the block reuses the first check&rsquo;s proof instead of re-checking.</p>
+</span></span></code></pre></div><p><strong>Same-block assertion propagation.</strong> <a href="https://github.com/dotnet/runtime/pull/121527" target="_blank" rel="noopener external noreferrer">dotnet/runtime#121527</a> carries what a basic block has already proven forward within that block. After <code>arr[i]</code> and <code>i++</code>, the JIT still knows that <code>i</code> cannot be negative, so a following <code>if (i &lt; arr.Length) arr[i] = ...</code> needs no second bounds check.</p>
 <p><strong>Bitwise operation bounds.</strong> <a href="https://github.com/dotnet/runtime/pull/122263" target="_blank" rel="noopener external noreferrer">dotnet/runtime#122263</a> combines the upper bounds implied by <code>&amp;</code> and <code>|</code> operations. Base64-style table indexing is the textbook case:</p>
 <div class="highlight"><pre tabindex="0" class="chroma"><code class="language-csharp" data-lang="csharp"><span class="line"><span class="cl"><span class="kt">byte</span> <span class="n">b</span> <span class="p">=</span> <span class="n">GetByte</span><span class="p">();</span>
 </span></span><span class="line"><span class="cl"><span class="kt">int</span> <span class="n">index</span> <span class="p">=</span> <span class="p">((</span><span class="n">b</span> <span class="p">&amp;</span> <span class="m">0x03</span><span class="p">)</span> <span class="p">&lt;&lt;</span> <span class="m">4</span><span class="p">)</span> <span class="p">|</span> <span class="p">((</span><span class="n">b</span> <span class="p">&amp;</span> <span class="m">0xF0</span><span class="p">)</span> <span class="p">&gt;&gt;</span> <span class="m">4</span><span class="p">);</span>
 </span></span><span class="line"><span class="cl"><span class="kt">byte</span> <span class="n">decoded</span> <span class="p">=</span> <span class="n">lookupTable</span><span class="p">[</span><span class="n">index</span><span class="p">];</span> <span class="c1">// JIT proves index &lt; 65, check removed</span>
-</span></span></code></pre></div><p><strong>Unsigned guard deduction.</strong> <a href="https://github.com/dotnet/runtime/pull/125056" target="_blank" rel="noopener external noreferrer">dotnet/runtime#125056</a> derives a lower bound from the common <code>(uint)i &lt; span.Length</code> guard idiom, so adjusted indices like <code>span[i - 1]</code> inside that guard no longer need a separate check.</p>
-<p><strong>Constant-index coalescing.</strong> <a href="https://github.com/dotnet/runtime/pull/127439" target="_blank" rel="noopener external noreferrer">dotnet/runtime#127439</a> merges multiple constant-index accesses on the same array into a single guard:</p>
-<div class="highlight"><pre tabindex="0" class="chroma"><code class="language-csharp" data-lang="csharp"><span class="line"><span class="cl"><span class="k">if</span> <span class="p">(</span><span class="n">values</span><span class="p">[</span><span class="m">0</span><span class="p">]</span> <span class="p">==</span> <span class="n">a</span> <span class="p">&amp;&amp;</span> <span class="n">values</span><span class="p">[</span><span class="m">1</span><span class="p">]</span> <span class="p">==</span> <span class="n">b</span> <span class="p">&amp;&amp;</span> <span class="n">values</span><span class="p">[</span><span class="m">15</span><span class="p">]</span> <span class="p">==</span> <span class="n">p</span><span class="p">)</span>
-</span></span><span class="line"><span class="cl"><span class="p">{</span>
-</span></span><span class="line"><span class="cl">    <span class="c1">// sixteen accesses, one length check instead of sixteen</span>
-</span></span><span class="line"><span class="cl"><span class="p">}</span>
+</span></span></code></pre></div><p><strong>Unsigned guard deduction.</strong> <a href="https://github.com/dotnet/runtime/pull/125056" target="_blank" rel="noopener external noreferrer">dotnet/runtime#125056</a> derives the range <code>0</code> to <code>int.MaxValue - 1</code> for <code>i</code> from the common <code>(uint)i &lt; span.Length</code> guard idiom, so later checks on <code>i</code> can build on it. An adjusted index like <code>span[i - 1]</code> still needs its own proof that <code>i</code> is at least 1.</p>
+<p><strong>Constant-index coalescing.</strong> <a href="https://github.com/dotnet/runtime/pull/127439" target="_blank" rel="noopener external noreferrer">dotnet/runtime#127439</a> merges multiple constant-index accesses on the same array within one basic block into a single guard:</p>
+<div class="highlight"><pre tabindex="0" class="chroma"><code class="language-csharp" data-lang="csharp"><span class="line"><span class="cl"><span class="kt">int</span> <span class="n">sum</span> <span class="p">=</span> <span class="n">values</span><span class="p">[</span><span class="m">0</span><span class="p">]</span> <span class="p">+</span> <span class="n">values</span><span class="p">[</span><span class="m">1</span><span class="p">]</span> <span class="p">+</span> <span class="n">values</span><span class="p">[</span><span class="m">2</span><span class="p">]</span> <span class="p">+</span> <span class="n">values</span><span class="p">[</span><span class="m">3</span><span class="p">];</span>
+</span></span><span class="line"><span class="cl"><span class="c1">// four accesses, one length check on the fast path instead of four</span>
 </span></span></code></pre></div><p><strong>Slice bounds tracking.</strong> <a href="https://github.com/dotnet/runtime/pull/127488" target="_blank" rel="noopener external noreferrer">dotnet/runtime#127488</a> recognizes that <code>span.Slice(span.Length - 4)</code> guarded by a prior <code>span.Length &gt;= 4</code> check needs no further validation. The blog post&rsquo;s <code>ReadLastInt32</code> benchmark shows the generated assembly shrinking from 73 bytes to 28 bytes, purely from eliminated check instructions.</p>
 <p><strong>Loop cloning with <code>!=</code> terminators.</strong> <a href="https://github.com/dotnet/runtime/pull/129268" target="_blank" rel="noopener external noreferrer">dotnet/runtime#129268</a> extends loop cloning (duplicating a loop body into a bounds-check-free fast path plus a checked fallback) to loops that terminate with <code>!=</code> instead of only <code>&lt;</code>, a pattern common in manually written index loops and pointer-style iteration.</p>
 
@@ -1047,7 +1045,7 @@
     <link href="https://daily-devops.net/posts/incremental-source-generators-packaging/" rel="alternate" type="text/html"/>
     <id>https://daily-devops.net/posts/incremental-source-generators-packaging/</id>
     <published>2026-07-30T17:00:00+02:00</published>
-    <updated>2026-07-30T17:06:03+02:00</updated>
+    <updated>2026-12-30T00:21:10+01:00</updated>
     <summary>Your generator works flawlessly on your machine and breaks in every consuming project. The code is fine — the package is wrong. Part 4: the layout, the dependencies, and the debugging story that survive shipping.</summary>
     <author>
       <name>Martin Stühmer</name><email>martin@daily-devops.net</email>
@@ -1095,7 +1093,7 @@
 </span></span><span class="line"><span class="cl">  <span class="nt">&lt;/ItemGroup&gt;</span>
 </span></span><span class="line"><span class="cl">
 </span></span><span class="line"><span class="cl"><span class="nt">&lt;/Project&gt;</span>
-</span></span></code></pre></div><p>Two details deserve emphasis. <code>LangVersion</code> is decoupled from the TFM — <code>netstandard2.0</code> defaults to C# 7.3, but the language version is a compiler switch, so <code>latest</code> gives you records, pattern matching, and raw string literals while still producing a <code>netstandard2.0</code> assembly. And <code>PrivateAssets=&quot;all&quot;</code> on both Roslyn packages is mandatory: the compiler <em>provides</em> <code>Microsoft.CodeAnalysis</code> at runtime, and if your package declares it as a NuGet dependency, every consumer inherits a dependency on a specific Roslyn version they never asked for. The <code>Microsoft.CodeAnalysis.CSharp</code> version you compile against is also your minimum supported compiler — 4.8.0 means SDK 8.0.100 or newer, so pick it deliberately, not by taking the latest.</p>
+</span></span></code></pre></div><p>Two details deserve emphasis. <code>LangVersion</code> is decoupled from the TFM — <code>netstandard2.0</code> defaults to C# 7.3, but the language version is a compiler switch, so <code>latest</code> gives you records, pattern matching, and raw string literals while still producing a <code>netstandard2.0</code> assembly. Positional records additionally need an <code>internal static class IsExternalInit</code> in the <code>System.Runtime.CompilerServices</code> namespace of your project. And <code>PrivateAssets=&quot;all&quot;</code> on both Roslyn packages is mandatory: the compiler <em>provides</em> <code>Microsoft.CodeAnalysis</code> at runtime, and if your package declares it as a NuGet dependency, every consumer inherits a dependency on a specific Roslyn version they never asked for. The <code>Microsoft.CodeAnalysis.CSharp</code> version you compile against is also your minimum supported compiler — 4.8.0 means SDK 8.0.100 or newer, so pick it deliberately, not by taking the latest.</p>
 
 
 
@@ -1164,7 +1162,7 @@
 </span></span><span class="line"><span class="cl">        <span class="na">PackagePath=</span><span class="s">&#34;analyzers/dotnet/cs&#34;</span>
 </span></span><span class="line"><span class="cl">        <span class="na">Visible=</span><span class="s">&#34;false&#34;</span> <span class="nt">/&gt;</span>
 </span></span><span class="line"><span class="cl"><span class="nt">&lt;/ItemGroup&gt;</span>
-</span></span></code></pre></div><p>This works, and it is also a trap with a bow on it. All analyzers in a consumer&rsquo;s build share a load context per host — if two generator packages each bundle a <em>different</em> version of the same dependency, one of them loses, non-deterministically, depending on load order. This is not theoretical; it is a recurring issue label in half the generator repositories on GitHub.</p>
+</span></span></code></pre></div><p>This works, and it is also a trap with a bow on it. The SDK&rsquo;s conflict resolution keeps only one copy of a same-named analyzer DLL per build. If two generator packages each bundle a <em>different</em> version of the same dependency, the highest assembly version wins and the other generator runs against a version it was never built for. This is not theoretical; it is a recurring issue label in half the generator repositories on GitHub.</p>
 <p>Which is why my actual advice is blunter: the correct number of dependencies for a source generator is <strong>zero</strong>. You are generating strings from syntax. You do not need a JSON library — <a href="https://daily-devops.net/posts/incremental-source-generators-pipeline-patterns/">part 2&rsquo;s <code>AdditionalTexts</code> pattern</a> can parse a config file with fifty lines of hand-rolled code that never version-conflicts with anyone. Every dependency you bundle is a collision waiting for a consumer whose build you cannot see.</p>
 
 
@@ -1172,7 +1170,7 @@
 
 <h2 id="delivering-the-marker-attribute"><a href="https://daily-devops.net/posts/incremental-source-generators-packaging/#delivering-the-marker-attribute" title="Delivering the Marker Attribute">Delivering the Marker Attribute</a></h2>
 <p>Your generator triggers on an attribute. Somebody has to define it, and you have exactly two good options.</p>
-<p><strong>Option 1: generate it</strong>, via <code>RegisterPostInitializationOutput</code> as shown in <a href="https://daily-devops.net/posts/incremental-source-generators-pipeline-patterns/">part 2</a> — with two refinements for shipping. The attribute must be <code>internal</code>, because if two projects in one solution both use your generator, two <code>public</code> copies of the same attribute type produce ambiguity errors the moment one project references the other. And it should be <code>[Conditional]</code>, so that applications of it vanish from the compiled output:</p>
+<p><strong>Option 1: generate it</strong>, via <code>RegisterPostInitializationOutput</code> as shown in <a href="https://daily-devops.net/posts/incremental-source-generators-pipeline-patterns/">part 2</a> — with two refinements for shipping. The attribute must be <code>internal</code>, because if two projects in one solution both use your generator, two <code>public</code> copies of the same attribute type produce CS0436 conflict warnings the moment one project references the other, and CS0433 ambiguity errors in any project that references both without its own copy. And it should be <code>[Conditional]</code>, so that applications of it vanish from the compiled output:</p>
 <div class="highlight"><pre tabindex="0" class="chroma"><code class="language-csharp" data-lang="csharp"><span class="line"><span class="cl"><span class="kd">private</span> <span class="kd">const</span> <span class="kt">string</span> <span class="n">AttributeSource</span> <span class="p">=</span> <span class="s">&#34;&#34;&#34;
 </span></span></span><span class="line"><span class="cl"><span class="s">    // &lt;auto-generated/&gt;
 </span></span></span><span class="line"><span class="cl"><span class="s">    namespace AutoToString;
@@ -1193,7 +1191,7 @@
 </span></span><span class="line"><span class="cl">    <span class="c1">// ... pipeline as in part 2 ...</span>
 </span></span><span class="line"><span class="cl"><span class="p">}</span>
 </span></span></code></pre></div><p>The <code>[Conditional]</code> trick exploits a compiler rule: applications of an attribute whose condition symbol is undefined are <strong>not emitted into the IL</strong> at all. The generator still sees the attribute in syntax and symbols at compile time — <code>ForAttributeWithMetadataName</code> works unchanged — but the consumer&rsquo;s compiled assembly carries no <em>applications</em> of it, so nothing downstream ever takes a dependency on the attribute type. Be precise about what this does not do, though: the attribute&rsquo;s <em>class definition</em> is still compiled into every consuming assembly. Under <code>InternalsVisibleTo</code>, both assemblies define that same internal type and both can see the other&rsquo;s copy, so CS0436 type-conflict warnings fire — <code>[Conditional]</code> does not help here, whatever half the blog posts on the topic claim.</p>
-<p>For the <code>InternalsVisibleTo</code> case you have three honest fixes. On Roslyn 4.14 or newer (SDK 9.0.300+), call <code>context.AddEmbeddedAttributeDefinition()</code> and mark your generated attribute with <code>[Embedded]</code> — the compiler then treats the type as invisible outside its own assembly, and the conflict disappears by design; <a href="https://andrewlock.net/exploring-dotnet-10-preview-features-4-solving-the-source-generator-marker-attribute-problem-in-dotnet-10/" target="_blank" rel="noopener external noreferrer">Andrew Lock walks through the mechanism</a>. On older compilers, suppressing CS0436 with <code>NoWarn</code> is the pragmatic fallback — ugly, but harmless, because every copy of the attribute is byte-identical; <a href="https://andrewlock.net/creating-a-source-generator-part-8-solving-the-source-generator-marker-attribute-problem-part2/" target="_blank" rel="noopener external noreferrer">Andrew Lock&rsquo;s earlier deep dive into the marker attribute problem</a> weighs the alternatives. And if neither appeals, option 2 sidesteps generation entirely.</p>
+<p>For the <code>InternalsVisibleTo</code> case you have three honest fixes. On Roslyn 4.14 or newer (SDK 9.0.300+), call <code>ctx.AddEmbeddedAttributeDefinition()</code> inside the <code>RegisterPostInitializationOutput</code> callback and mark your generated attribute with <code>[Embedded]</code> — the compiler then treats the type as invisible outside its own assembly, and the conflict disappears by design; <a href="https://andrewlock.net/exploring-dotnet-10-preview-features-4-solving-the-source-generator-marker-attribute-problem-in-dotnet-10/" target="_blank" rel="noopener external noreferrer">Andrew Lock walks through the mechanism</a>. On older compilers, suppressing CS0436 with <code>NoWarn</code> is the pragmatic fallback — ugly, but harmless, because every copy of the attribute is byte-identical; <a href="https://andrewlock.net/creating-a-source-generator-part-8-solving-the-source-generator-marker-attribute-problem-part2/" target="_blank" rel="noopener external noreferrer">Andrew Lock&rsquo;s earlier deep dive into the marker attribute problem</a> weighs the alternatives. And if neither appeals, option 2 sidesteps generation entirely.</p>
 <p><strong>Option 2: a separate runtime package.</strong> If the attribute must survive into IL — because you or your users reflect over it at runtime — generate nothing and ship a tiny ordinary library instead, with the generator package depending on it:</p>
 <div class="highlight"><pre tabindex="0" class="chroma"><code class="language-xml" data-lang="xml"><span class="line"><span class="cl"><span class="c">&lt;!-- In AutoToString.Generators.csproj --&gt;</span>
 </span></span><span class="line"><span class="cl"><span class="nt">&lt;ItemGroup&gt;</span>
@@ -1223,7 +1221,7 @@
 </span></span><span class="line"><span class="cl">dotnet add /tmp/pkgtest package AutoToString.Generators \
 </span></span><span class="line"><span class="cl">    --source &#34;$PWD/local-packages&#34; --prerelease
 </span></span><span class="line"><span class="cl">dotnet build /tmp/pkgtest -bl
-</span></span></code></pre></div><p>Note the absolute <code>--source</code> path — <code>dotnet add package</code> resolves relative sources against the project you are adding to, not against your shell&rsquo;s working directory, and a silently unresolvable source is exactly the kind of error this smoke test exists to avoid.</p>
+</span></span></code></pre></div><p>Note the absolute <code>--source</code> path: <code>dotnet add package</code> resolves relative sources against your shell&rsquo;s working directory, not against the project you are adding to, and an absolute path keeps this smoke test independent of where you run it.</p>
 <p>Then open the binlog and confirm the generator appears under <code>RunGenerators</code> — the <a href="https://daily-devops.net/posts/dotnet-source-generators-hidden-costs/">same binlog workflow from the predecessor article</a>, pointed at yourself this time. One gotcha: NuGet caches packages by version in the global packages folder, which is why the pack command above stamps a <code>-local.1</code> suffix — bump it to <code>-local.2</code> on the next iteration, or clear <code>~/.nuget/packages/autotostring.generators</code> between attempts. Rebuilding the same version number silently serves you the stale cached copy: twenty minutes of confusion, guaranteed, the first time you forget.</p>
 
 
@@ -1231,7 +1229,7 @@
 
 <h2 id="analyzer-hygiene-for-shippers"><a href="https://daily-devops.net/posts/incremental-source-generators-packaging/#analyzer-hygiene-for-shippers" title="Analyzer Hygiene for Shippers">Analyzer Hygiene for Shippers</a></h2>
 <p>The <code>Microsoft.CodeAnalysis.Analyzers</code> package you referenced in the first section is not decoration — it is a set of analyzers <em>about</em> analyzers, and two of its rules matter enormously once you ship.</p>
-<p><strong>RS1035</strong> fires when analyzer code calls banned APIs: file I/O, <code>Environment.CurrentDirectory</code>, random number generation, anything culture- or machine-dependent. The compiler may run your generator concurrently, repeatedly, and on machines you have never seen; a generator that reads a file from disk produces builds that are non-deterministic by construction. <code>EnforceExtendedAnalyzerRules</code> turns this from a suggestion into an error, which is where it belongs. If you need file content, it enters through <code>AdditionalTexts</code> — that is the supported channel, and the <em>only</em> one.</p>
+<p><strong>RS1035</strong> fires when analyzer code calls banned APIs: file I/O, <code>Environment.CurrentDirectory</code>, random number generation, anything culture- or machine-dependent. The compiler may run your generator concurrently, repeatedly, and on machines you have never seen; a generator that reads a file from disk produces builds that are non-deterministic by construction. <code>EnforceExtendedAnalyzerRules</code> switches the rule on, as an error, which is where it belongs. Without the property it never fires. If you need file content, it enters through <code>AdditionalTexts</code> — that is the supported channel, and the <em>only</em> one.</p>
 <p><strong>RS2008</strong> enforces release tracking for your diagnostics. Every <code>DiagnosticDescriptor</code> you declare:</p>
 <div class="highlight"><pre tabindex="0" class="chroma"><code class="language-csharp" data-lang="csharp"><span class="line"><span class="cl"><span class="kd">private</span> <span class="kd">static</span> <span class="k">readonly</span> <span class="n">DiagnosticDescriptor</span> <span class="n">ClassMustBePartial</span> <span class="p">=</span> <span class="k">new</span><span class="p">(</span>
 </span></span><span class="line"><span class="cl">    <span class="n">id</span><span class="p">:</span> <span class="s">&#34;ATS0001&#34;</span><span class="p">,</span>
@@ -1265,7 +1263,7 @@
     <link href="https://daily-devops.net/posts/incremental-source-generators-testing/" rel="alternate" type="text/html"/>
     <id>https://daily-devops.net/posts/incremental-source-generators-testing/</id>
     <published>2026-07-28T17:00:00+02:00</published>
-    <updated>2026-07-28T17:06:58+02:00</updated>
+    <updated>2026-12-30T00:21:10+01:00</updated>
     <summary>Everyone claims their generator is incremental. Until a test asserts the cache actually hits, that claim is folklore. Here is the test, and the anti-patterns it catches.</summary>
     <author>
       <name>Martin Stühmer</name><email>martin@daily-devops.net</email>
@@ -1324,7 +1322,7 @@
 </span></span><span class="line"><span class="cl"><span class="kt">var</span> <span class="n">trackedSteps</span> <span class="p">=</span> <span class="n">runResult</span><span class="p">.</span><span class="n">Results</span><span class="p">[</span><span class="m">0</span><span class="p">].</span><span class="n">TrackedSteps</span><span class="p">;</span>
 </span></span><span class="line"><span class="cl"><span class="c1">// trackedSteps[&#34;Models&#34;], ...</span>
 </span></span></code></pre></div><p>Every step you tagged with <code>WithTrackingName</code> shows up in this dictionary. The <code>AutoToStringGenerator</code> names exactly one step, <code>Models</code>, so that is the one key we care about here — a more complex pipeline with named steps after each <code>Combine</code> or <code>Collect</code> gives you more keys, and you assert on all of them.</p>
-<p>Note that <code>RunGenerators</code> returns a <em>new</em> driver carrying the cache state. Discard the return value and every subsequent run starts cold — the single most common reason this test passes when it should fail.</p>
+<p>Note that <code>RunGenerators</code> returns a <em>new</em> driver carrying the cache state. Discard the return value and every subsequent run starts cold — the single most common reason this test fails when it should pass.</p>
 
 
 
@@ -1437,7 +1435,7 @@
 
 
 <h2 id="the-anti-pattern-catalog"><a href="https://daily-devops.net/posts/incremental-source-generators-testing/#the-anti-pattern-catalog" title="The Anti-Pattern Catalog">The Anti-Pattern Catalog</a></h2>
-<p>Every entry below is a real failure mode I have hit or reviewed. Each one passes code review and fails the cache-hit test.</p>
+<p>Every entry below is a real failure mode I have hit or reviewed. Each one passes code review, and most of them fail the cache-hit test. Patterns 3 and 5 do not: a string built in the transform still compares equal, and captured state is invisible to the driver. Pattern 4 fails only in the whitespace-edit variant, because adding a tree leaves the existing nodes untouched.</p>
 <p><strong>1. Holding <code>Compilation</code> or <code>INamedTypeSymbol</code> in the model.</strong> Symbols are reference-equal and tied to a specific compilation; every edit produces a new compilation and new symbols.</p>
 <div class="highlight"><pre tabindex="0" class="chroma"><code class="language-csharp" data-lang="csharp"><span class="line"><span class="cl"><span class="c1">// Broken: symbol identity changes on every edit.</span>
 </span></span><span class="line"><span class="cl"><span class="kd">public</span> <span class="kd">sealed</span> <span class="k">record</span> <span class="nc">Target</span><span class="p">(</span><span class="n">INamedTypeSymbol</span> <span class="n">Type</span><span class="p">);</span>
@@ -1461,7 +1459,7 @@
 </span></span><span class="line"><span class="cl"><span class="n">context</span><span class="p">.</span><span class="n">RegisterSourceOutput</span><span class="p">(</span><span class="n">models</span><span class="p">,</span> <span class="kd">static</span> <span class="p">(</span><span class="n">spc</span><span class="p">,</span> <span class="n">model</span><span class="p">)</span> <span class="p">=&gt;</span>
 </span></span><span class="line"><span class="cl">    <span class="n">spc</span><span class="p">.</span><span class="n">AddSource</span><span class="p">(</span><span class="s">$&#34;{model.TypeName}.g.cs&#34;</span><span class="p">,</span> <span class="n">SourceEmitter</span><span class="p">.</span><span class="n">Emit</span><span class="p">(</span><span class="n">model</span><span class="p">)));</span>
 </span></span></code></pre></div><p><strong>4. Capturing a <code>SyntaxNode</code> in the model and re-reading it later.</strong> Syntax nodes are reference-equal and pin the entire tree in memory — a documented way to leak whole compilations inside the IDE.</p>
-<div class="highlight"><pre tabindex="0" class="chroma"><code class="language-csharp" data-lang="csharp"><span class="line"><span class="cl"><span class="c1">// Broken: node identity changes on every edit; the tree cannot be collected.</span>
+<div class="highlight"><pre tabindex="0" class="chroma"><code class="language-csharp" data-lang="csharp"><span class="line"><span class="cl"><span class="c1">// Broken: node identity changes on every edit to the file; the tree cannot be collected.</span>
 </span></span><span class="line"><span class="cl"><span class="kd">public</span> <span class="kd">sealed</span> <span class="k">record</span> <span class="nc">Target</span><span class="p">(</span><span class="n">ClassDeclarationSyntax</span> <span class="n">Declaration</span><span class="p">);</span>
 </span></span><span class="line"><span class="cl">
 </span></span><span class="line"><span class="cl"><span class="c1">// Fixed: extract what you need, flatten the location for diagnostics.</span>
@@ -1497,7 +1495,7 @@
 </span></span><span class="line"><span class="cl"><span class="kt">var</span> <span class="n">assemblyName</span> <span class="p">=</span> <span class="n">context</span><span class="p">.</span><span class="n">CompilationProvider</span>
 </span></span><span class="line"><span class="cl">    <span class="p">.</span><span class="n">Select</span><span class="p">(</span><span class="kd">static</span> <span class="p">(</span><span class="n">c</span><span class="p">,</span> <span class="n">_</span><span class="p">)</span> <span class="p">=&gt;</span> <span class="n">c</span><span class="p">.</span><span class="n">AssemblyName</span> <span class="p">??</span> <span class="kt">string</span><span class="p">.</span><span class="n">Empty</span><span class="p">);</span>
 </span></span><span class="line"><span class="cl"><span class="kt">var</span> <span class="n">combined</span> <span class="p">=</span> <span class="n">targets</span><span class="p">.</span><span class="n">Combine</span><span class="p">(</span><span class="n">assemblyName</span><span class="p">);</span>
-</span></span></code></pre></div><p>Six patterns, one test. You do not need to memorize the catalog if the test is in CI — it will find the seventh pattern I have not hit yet, too.</p>
+</span></span></code></pre></div><p>Six patterns, one test. With both variants of the test in CI you only need to memorize patterns 3 and 5; the test finds the others, and probably the seventh pattern I have not hit yet, too.</p>
 
 
 
@@ -1506,12 +1504,12 @@
 <p>The incrementality test is a plain xUnit fact; it needs no special runner, no MSBuild integration, no IDE. It runs in the generator&rsquo;s test project alongside everything else. The project file needs the Roslyn C# compiler package and the reference assemblies:</p>
 <div class="highlight"><pre tabindex="0" class="chroma"><code class="language-xml" data-lang="xml"><span class="line"><span class="cl"><span class="nt">&lt;ItemGroup&gt;</span>
 </span></span><span class="line"><span class="cl">  <span class="nt">&lt;PackageReference</span> <span class="na">Include=</span><span class="s">&#34;Microsoft.CodeAnalysis.CSharp&#34;</span> <span class="na">Version=</span><span class="s">&#34;4.14.0&#34;</span> <span class="nt">/&gt;</span>
-</span></span><span class="line"><span class="cl">  <span class="nt">&lt;PackageReference</span> <span class="na">Include=</span><span class="s">&#34;Basic.Reference.Assemblies&#34;</span> <span class="na">Version=</span><span class="s">&#34;1.8.0&#34;</span> <span class="nt">/&gt;</span>
+</span></span><span class="line"><span class="cl">  <span class="nt">&lt;PackageReference</span> <span class="na">Include=</span><span class="s">&#34;Basic.Reference.Assemblies.Net90&#34;</span> <span class="na">Version=</span><span class="s">&#34;1.8.0&#34;</span> <span class="nt">/&gt;</span>
 </span></span><span class="line"><span class="cl">  <span class="nt">&lt;PackageReference</span> <span class="na">Include=</span><span class="s">&#34;Verify.SourceGenerators&#34;</span> <span class="na">Version=</span><span class="s">&#34;2.5.0&#34;</span> <span class="nt">/&gt;</span>
 </span></span><span class="line"><span class="cl">  <span class="nt">&lt;PackageReference</span> <span class="na">Include=</span><span class="s">&#34;Verify.Xunit&#34;</span> <span class="na">Version=</span><span class="s">&#34;30.4.0&#34;</span> <span class="nt">/&gt;</span>
 </span></span><span class="line"><span class="cl">  <span class="nt">&lt;ProjectReference</span> <span class="na">Include=</span><span class="s">&#34;..\..\src\AutoToString.Generators\AutoToString.Generators.csproj&#34;</span> <span class="nt">/&gt;</span>
 </span></span><span class="line"><span class="cl"><span class="nt">&lt;/ItemGroup&gt;</span>
-</span></span></code></pre></div><p>The cache-hit test proves the generator runs <em>rarely</em>. It says nothing about whether the generated code is <em>correct</em> — that is the job of snapshot testing, and <a href="https://github.com/VerifyTests/Verify.SourceGenerators" target="_blank" rel="noopener external noreferrer">Verify.SourceGenerators</a> does it with almost no ceremony. The one piece of ceremony it does demand is a module initializer that registers its converters — without it, <code>Verify</code> throws instead of producing a snapshot:</p>
+</span></span></code></pre></div><p>The cache-hit test proves the generator runs <em>rarely</em>. It says nothing about whether the generated code is <em>correct</em> — that is the job of snapshot testing, and <a href="https://github.com/VerifyTests/Verify.SourceGenerators" target="_blank" rel="noopener external noreferrer">Verify.SourceGenerators</a> does it with almost no ceremony. The one piece of ceremony it does demand is a module initializer that registers its converters — without it, the snapshot is just an empty <code>{}</code> and the test guards nothing:</p>
 <div class="highlight"><pre tabindex="0" class="chroma"><code class="language-csharp" data-lang="csharp"><span class="line"><span class="cl"><span class="kd">internal</span> <span class="kd">static</span> <span class="k">class</span> <span class="nc">VerifyInit</span>
 </span></span><span class="line"><span class="cl"><span class="p">{</span>
 </span></span><span class="line"><span class="cl"><span class="na">    [ModuleInitializer]</span>
@@ -1546,7 +1544,7 @@
     <link href="https://daily-devops.net/posts/incremental-source-generators-pipeline-patterns/" rel="alternate" type="text/html"/>
     <id>https://daily-devops.net/posts/incremental-source-generators-pipeline-patterns/</id>
     <published>2026-07-23T17:00:00+02:00</published>
-    <updated>2026-07-23T17:07:04+02:00</updated>
+    <updated>2026-12-30T00:21:10+01:00</updated>
     <summary>ForAttributeWithMetadataName visits 99% fewer nodes than CreateSyntaxProvider. But the entry point is only half the story — the shape of your pipeline decides whether the IDE stays fast or grinds on every keystroke.</summary>
     <author>
       <name>Martin Stühmer</name><email>martin@daily-devops.net</email>
@@ -1688,15 +1686,15 @@
 </span></span><span class="line"><span class="cl">        <span class="k">return</span> <span class="n">content</span> <span class="k">is</span> <span class="kc">null</span> <span class="p">?</span> <span class="kc">null</span> <span class="p">:</span> <span class="n">EndpointManifest</span><span class="p">.</span><span class="n">Parse</span><span class="p">(</span><span class="n">content</span><span class="p">);</span>
 </span></span><span class="line"><span class="cl">    <span class="p">})</span>
 </span></span><span class="line"><span class="cl">    <span class="p">.</span><span class="n">Where</span><span class="p">(</span><span class="kd">static</span> <span class="n">manifest</span> <span class="p">=&gt;</span> <span class="n">manifest</span> <span class="k">is</span> <span class="k">not</span> <span class="kc">null</span><span class="p">);</span>
-</span></span></code></pre></div><p>Two details matter here. First, always pass the <code>CancellationToken</code> to <code>GetText</code> — the IDE cancels stale pipeline runs constantly, and a transform that ignores cancellation makes typing latency worse for no benefit. Second, be honest about what is and is not cached. The driver compares <code>AdditionalText</code> instances, and a touched file produces a new instance — so the <code>Select</code> re-runs, <code>GetText</code> and <code>Parse</code> execute again. What protects everything downstream is the <em>output</em> of the <code>Select</code>: if <code>EndpointManifest.Parse</code> returns an equatable model and the content did not actually change, the model compares equal to the cached one and nothing after this node re-runs. The caching boundary sits behind your parse, not in front of it — which after part 1 is exactly where your equatable model earns its keep. (If the parse itself is expensive enough to hurt, <code>SourceText.GetContentHash</code> gives you a cheap way to short-circuit manually, but for a config file that is rarely worth the ceremony.)</p>
+</span></span></code></pre></div><p>Two details matter here. First, always pass the <code>CancellationToken</code> to <code>GetText</code> — the IDE cancels stale pipeline runs constantly, and a transform that ignores cancellation makes typing latency worse for no benefit. Second, be honest about what is and is not cached. The driver compares <code>AdditionalText</code> instances, and a touched file produces a new instance — so the <code>Select</code> re-runs, <code>GetText</code> and <code>Parse</code> execute again. What protects everything downstream is the <em>output</em> of the <code>Select</code>: if <code>EndpointManifest.Parse</code> returns an equatable model and the content did not actually change, the model compares equal to the cached one and nothing after this node re-runs. The caching boundary sits behind your parse, not in front of it — which after part 1 is exactly where your equatable model earns its keep. (If the parse itself is expensive enough to hurt, <code>SourceText.GetContentHash</code> (Roslyn 4.9 or newer, <code>GetChecksum</code> before that) gives you a cheap way to short-circuit manually, but for a config file that is rarely worth the ceremony.)</p>
 
 
 
 
 <h2 id="collect-and-the-batching-trap"><a href="https://daily-devops.net/posts/incremental-source-generators-pipeline-patterns/#collect-and-the-batching-trap" title="Collect and the Batching Trap">Collect and the Batching Trap</a></h2>
 <p>Sometimes you need all models at once — to generate a single registration class, a module initializer, a combined lookup table. That is <code>.Collect()</code>, which turns an <code>IncrementalValuesProvider&lt;T&gt;</code> (many values) into an <code>IncrementalValueProvider&lt;ImmutableArray&lt;T&gt;&gt;</code> (one batched value).</p>
-<p>And there it is again: <code>ImmutableArray&lt;T&gt;</code>. As covered at length in <a href="https://daily-devops.net/posts/incremental-source-generators-done-right/">part 1</a>, <code>ImmutableArray&lt;T&gt;</code> has no value equality — two arrays with identical contents are not equal. So a <code>Collect</code> node produces a value that never compares equal to its previous version once any item changes, <em>and</em>, depending on what happens upstream, may hand you a fresh array instance even when no item changed. Every node downstream of a bare <code>Collect</code> is effectively uncached.</p>
-<p>You have two idiomatic fixes. Either wrap the batch into the same <code>EquatableArray&lt;T&gt;</code> you already use inside your models:</p>
+<p>And there it is again: <code>ImmutableArray&lt;T&gt;</code>. As covered at length in <a href="https://daily-devops.net/posts/incremental-source-generators-done-right/">part 1</a>, <code>ImmutableArray&lt;T&gt;</code> has no value equality — two arrays with identical contents are not equal. <code>Collect</code> itself is safe: the driver compares the batch item by item, so if every item is equal, the node reports <code>Cached</code> and hands back the previous array. The trap sits one step later. Any node that builds a <em>new</em> <code>ImmutableArray&lt;T&gt;</code> from the batch (a <code>Select</code> that filters, sorts, or projects it) is compared by reference and misses whenever it re-runs, even if the contents are the same.</p>
+<p>You have two idiomatic fixes for such a node. Either wrap its result into the same <code>EquatableArray&lt;T&gt;</code> you already use inside your models:</p>
 <div class="highlight"><pre tabindex="0" class="chroma"><code class="language-csharp" data-lang="csharp"><span class="line"><span class="cl"><span class="n">IncrementalValueProvider</span><span class="p">&lt;</span><span class="n">EquatableArray</span><span class="p">&lt;</span><span class="n">ClassModel</span><span class="p">&gt;&gt;</span> <span class="n">allModels</span> <span class="p">=</span> <span class="n">models</span>
 </span></span><span class="line"><span class="cl">    <span class="p">.</span><span class="n">Collect</span><span class="p">()</span>
 </span></span><span class="line"><span class="cl">    <span class="p">.</span><span class="n">Select</span><span class="p">(</span><span class="kd">static</span> <span class="p">(</span><span class="n">array</span><span class="p">,</span> <span class="n">_</span><span class="p">)</span> <span class="p">=&gt;</span> <span class="k">new</span> <span class="n">EquatableArray</span><span class="p">&lt;</span><span class="n">ClassModel</span><span class="p">&gt;(</span><span class="n">array</span><span class="p">))</span>
@@ -1715,13 +1713,16 @@
 </span></span><span class="line"><span class="cl">
 </span></span><span class="line"><span class="cl">    <span class="kd">public</span> <span class="kt">int</span> <span class="n">GetHashCode</span><span class="p">(</span><span class="n">ImmutableArray</span><span class="p">&lt;</span><span class="n">T</span><span class="p">&gt;</span> <span class="n">obj</span><span class="p">)</span>
 </span></span><span class="line"><span class="cl">    <span class="p">{</span>
-</span></span><span class="line"><span class="cl">        <span class="kt">var</span> <span class="n">hash</span> <span class="p">=</span> <span class="k">new</span> <span class="n">HashCode</span><span class="p">();</span>
-</span></span><span class="line"><span class="cl">        <span class="k">foreach</span> <span class="p">(</span><span class="n">T</span> <span class="n">item</span> <span class="k">in</span> <span class="n">obj</span><span class="p">)</span>
+</span></span><span class="line"><span class="cl">        <span class="k">unchecked</span>
 </span></span><span class="line"><span class="cl">        <span class="p">{</span>
-</span></span><span class="line"><span class="cl">            <span class="n">hash</span><span class="p">.</span><span class="n">Add</span><span class="p">(</span><span class="n">item</span><span class="p">);</span>
-</span></span><span class="line"><span class="cl">        <span class="p">}</span>
+</span></span><span class="line"><span class="cl">            <span class="kt">var</span> <span class="n">hash</span> <span class="p">=</span> <span class="m">17</span><span class="p">;</span>
+</span></span><span class="line"><span class="cl">            <span class="k">foreach</span> <span class="p">(</span><span class="n">T</span> <span class="n">item</span> <span class="k">in</span> <span class="n">obj</span><span class="p">)</span>
+</span></span><span class="line"><span class="cl">            <span class="p">{</span>
+</span></span><span class="line"><span class="cl">                <span class="n">hash</span> <span class="p">=</span> <span class="p">(</span><span class="n">hash</span> <span class="p">*</span> <span class="m">31</span><span class="p">)</span> <span class="p">+</span> <span class="p">(</span><span class="n">item</span><span class="p">?.</span><span class="n">GetHashCode</span><span class="p">()</span> <span class="p">??</span> <span class="m">0</span><span class="p">);</span>
+</span></span><span class="line"><span class="cl">            <span class="p">}</span>
 </span></span><span class="line"><span class="cl">
-</span></span><span class="line"><span class="cl">        <span class="k">return</span> <span class="n">hash</span><span class="p">.</span><span class="n">ToHashCode</span><span class="p">();</span>
+</span></span><span class="line"><span class="cl">            <span class="k">return</span> <span class="n">hash</span><span class="p">;</span>
+</span></span><span class="line"><span class="cl">        <span class="p">}</span>
 </span></span><span class="line"><span class="cl">    <span class="p">}</span>
 </span></span><span class="line"><span class="cl"><span class="p">}</span>
 </span></span></code></pre></div><p>I prefer the first: one equality mechanism everywhere, nothing to forget. You will also notice <code>WithTrackingName</code> sprinkled in. It does nothing at runtime — it names the pipeline node so that a test host running the <code>GeneratorDriver</code> with step tracking enabled can find the node in <code>GeneratorRunResult.TrackedSteps</code> (reached via <code>GeneratorDriverRunResult.Results</code>) and assert its <code>IncrementalStepRunReason</code> is <code>Cached</code> or <code>Unchanged</code>. That is the entire subject of <a href="https://daily-devops.net/posts/incremental-source-generators-testing/">part 3</a>, so start naming your nodes now.</p>
@@ -1822,7 +1823,7 @@
 <li>Every pipeline lambda is <code>static</code>; the compiler is your capture police.</li>
 <li>Predicate checks syntax, transform flattens to equatable records, <code>RegisterSourceOutput</code> builds strings.</li>
 <li>Never <code>Combine</code> with <code>CompilationProvider</code> raw — <code>Select</code> the values you need out of it first.</li>
-<li><code>Collect</code> produces <code>ImmutableArray&lt;T&gt;</code>; wrap it or attach a comparer before anything consumes it.</li>
+<li><code>Collect</code> compares item by item; any later node that builds a new <code>ImmutableArray&lt;T&gt;</code> must wrap it or attach a comparer.</li>
 </ol>
 <p>Follow these and your generator will be incremental on the day you write it. Whether it <em>stays</em> incremental after six months of pull requests is a different question — one that only a test can answer.</p>
 <p>Because none of this counts until a test proves the cache hits.</p>
@@ -1833,7 +1834,7 @@
     <link href="https://daily-devops.net/posts/incremental-source-generators-done-right/" rel="alternate" type="text/html"/>
     <id>https://daily-devops.net/posts/incremental-source-generators-done-right/</id>
     <published>2026-07-21T17:00:00+02:00</published>
-    <updated>2026-07-21T17:06:48+02:00</updated>
+    <updated>2026-12-30T00:21:10+01:00</updated>
     <summary>Your incremental source generator rebuilds on every keystroke — because one record property silently broke the equality contract. Part 1 of 4: the mental model, why ImmutableArray betrays you, and the EquatableArray that fixes it.</summary>
     <author>
       <name>Martin Stühmer</name><email>martin@daily-devops.net</email>
@@ -1976,7 +1977,7 @@
 </span></span></code></pre></div><p>Three details worth knowing before you paste:</p>
 <ul>
 <li><code>Equals</code> uses <code>SequenceEqual</code> over spans — element-by-element, no allocation. <code>GetHashCode</code> combines all elements, because a hash based on the array reference would be just as broken as the equality we started with.</li>
-<li>The <code>ImmutableArray&lt;T&gt;</code> constructor uses <code>Unsafe.As</code> to reuse the inner array without copying. Generators target <code>netstandard2.0</code>, so you reference the <a href="https://www.nuget.org/packages/System.Memory" target="_blank" rel="noopener external noreferrer">System.Memory</a> package — it provides the <code>ReadOnlySpan&lt;T&gt;</code> and <code>AsSpan</code> APIs the struct leans on, and it transitively brings in <a href="https://www.nuget.org/packages/System.Runtime.CompilerServices.Unsafe" target="_blank" rel="noopener external noreferrer">System.Runtime.CompilerServices.Unsafe</a> for the cast. If the trick makes you nervous, <code>array.ToArray()</code> works too — you pay one copy per transform run, which is still infinitely cheaper than a permanent cache miss.</li>
+<li>The <code>ImmutableArray&lt;T&gt;</code> constructor uses <code>Unsafe.As</code> to reuse the inner array without copying. Generators target <code>netstandard2.0</code>, so you reference the <a href="https://www.nuget.org/packages/System.Memory" target="_blank" rel="noopener external noreferrer">System.Memory</a> package — it provides the <code>ReadOnlySpan&lt;T&gt;</code> and <code>AsSpan</code> APIs the struct leans on, and it transitively brings in <a href="https://www.nuget.org/packages/System.Runtime.CompilerServices.Unsafe" target="_blank" rel="noopener external noreferrer">System.Runtime.CompilerServices.Unsafe</a> for the cast. If the trick makes you nervous, <code>array.ToArray()</code> works too — you pay one copy per transform run, which is still infinitely cheaper than a permanent cache miss. One more <code>netstandard2.0</code> gap: positional records need a one-line polyfill, <code>namespace System.Runtime.CompilerServices { internal static class IsExternalInit { } }</code>, or the compiler stops with CS0518.</li>
 <li>This is not an exotic pattern I invented. It is what Microsoft ships inside its own generators — the <code>System.Text.Json</code> source generator in <a href="https://github.com/dotnet/runtime/blob/main/src/libraries/Common/src/SourceGenerators/ImmutableEquatableArray.cs" target="_blank" rel="noopener external noreferrer">dotnet/runtime</a> carries an <code>ImmutableEquatableArray&lt;T&gt;</code> for precisely this reason, and the <a href="https://github.com/CommunityToolkit/dotnet" target="_blank" rel="noopener external noreferrer">CommunityToolkit</a> generators carry their own <code>EquatableArray&lt;T&gt;</code>. When the people who built the pipeline all wrap their arrays, take the hint.</li>
 </ul>
 <p>The fixed model is a one-word change:</p>
@@ -2065,7 +2066,7 @@
     <link href="https://daily-devops.net/posts/dotnet-11-roadmap/" rel="alternate" type="text/html"/>
     <id>https://daily-devops.net/posts/dotnet-11-roadmap/</id>
     <published>2026-06-16T17:00:00+02:00</published>
-    <updated>2026-06-16T17:07:36+02:00</updated>
+    <updated>2026-12-30T00:21:07+01:00</updated>
     <summary>.NET 11 ships November 2026 as STS. Preview 4 already delivers union types, runtime-async in the BCL, Process API expansion, and EF Core vector search.</summary>
     <author>
       <name>Martin Stühmer</name><email>martin@daily-devops.net</email>
@@ -2074,7 +2075,7 @@
     <category term="dotnet" label=".NET"/>
     <category term="csharp" label="C#"/>
     <category term="performance" label="Performance"/>
-    <content type="html"><![CDATA[<p>The .NET release cycle has a rhythm now. Every November, a new major version ships. Odd years are <strong>STS</strong> (<em>Standard Term Support</em>), supported for two years. Even years are <strong>LTS</strong>, three years. The official <a href="https://github.com/dotnet/core/blob/main/release-policies.md" target="_blank" rel="noopener external noreferrer">release policy</a> is explicit that &ldquo;LTS and STS releases differ only by support duration. The .NET team follows the same software engineering and release processes for both.&rdquo;</p>
+    <content type="html"><![CDATA[<p>The .NET release cycle has a rhythm now. Every November, a new major version ships. Even years are <strong>STS</strong> (<em>Standard Term Support</em>), supported for two years. Odd years are <strong>LTS</strong>, three years. The official <a href="https://github.com/dotnet/core/blob/main/release-policies.md" target="_blank" rel="noopener external noreferrer">release policy</a> is explicit that &ldquo;LTS and STS releases differ only by support duration. The .NET team follows the same software engineering and release processes for both.&rdquo;</p>
 <p>By that logic, .NET 11 should be a quiet release. Two years of support, faster pace, traditionally treated as the place where Microsoft prototypes the next LTS. Skip it.</p>
 <p>That framing breaks down once you look at what&rsquo;s already shipped in <a href="https://github.com/dotnet/core/blob/main/release-notes/11.0/README.md" target="_blank" rel="noopener external noreferrer">Preview 4</a>. The <code>union</code> keyword has compiler support in Preview 2 and IDE integration in Preview 3. The runtime libraries themselves are now compiled with runtime-async. <code>System.Diagnostics.Process</code> has a substantial new API surface. EF Core 11 translates approximate-nearest-neighbor vector queries against SQL Server 2025. STS or not, the next LTS will inherit all of this. Pretending it isn&rsquo;t relevant means walking into .NET 12 cold.</p>
 <p>This is what the roadmap actually contains, with six months still to ship. Every claim below is sourced from the .NET repositories. No blog post speculation.</p>
@@ -2150,15 +2151,15 @@
 
 
 <h2 id="ef-core-11-vector-search-and-json-maturity"><a href="https://daily-devops.net/posts/dotnet-11-roadmap/#ef-core-11-vector-search-and-json-maturity" title="EF Core 11: Vector Search and JSON Maturity">EF Core 11: Vector Search and JSON Maturity</a></h2>
-<p>EF Core 11&rsquo;s headline in Preview 4 is approximate vector search against SQL Server 2025 (<a href="https://github.com/dotnet/efcore/pull/38075" target="_blank" rel="noopener external noreferrer">efcore #38075</a>): EF Core now translates approximate nearest neighbor (ANN) vector queries, with <code>WithApproximate()</code> triggering the <code>WITH APPROXIMATE</code> clause introduced in SQL Server 2025. Underneath that headline, JSON mapping has finally been integrated fully into the relational model: JSON columns are first-class participants in the query pipeline rather than a side-attached feature. Temporal period properties can now be projected onto CLR properties, cleaning up C#-side modeling of temporal tables. And <code>dotnet ef</code> reads defaults from a <code>dotnet-ef.json</code> file, ending the era of sprinkling <code>--context</code> and <code>--startup-project</code> onto every command.</p>
+<p>EF Core 11&rsquo;s headline in Preview 4 is approximate vector search against SQL Server 2025 (<a href="https://github.com/dotnet/efcore/pull/38075" target="_blank" rel="noopener external noreferrer">efcore #38075</a>): EF Core now translates approximate nearest neighbor (ANN) vector queries, with <code>WithApproximate()</code> triggering the <code>WITH APPROXIMATE</code> clause introduced in SQL Server 2025. Underneath that headline, JSON mapping has finally been integrated fully into the relational model: the path to a slice of a JSON document is now a structured object instead of a string, which is mostly internal plumbing but makes partial updates more reliable. Temporal period properties can now be projected onto CLR properties, cleaning up C#-side modeling of temporal tables. And <code>dotnet ef</code> reads defaults from a <code>dotnet-ef.json</code> file, ending the era of sprinkling <code>--context</code> and <code>--startup-project</code> onto every command.</p>
 <p>The follow-the-AI-trend item is vector search. The follow-the-ergonomics-trend item is <code>dotnet-ef.json</code>. Both ship in the same preview. Fair coverage.</p>
 
 
 
 
 <h2 id="sdk-and-cli"><a href="https://daily-devops.net/posts/dotnet-11-roadmap/#sdk-and-cli" title="SDK and CLI">SDK and CLI</a></h2>
-<p>The <a href="https://github.com/dotnet/core/blob/main/release-notes/11.0/preview/preview4/sdk.md" target="_blank" rel="noopener external noreferrer">Preview 4 SDK notes</a> continue the thread I picked up in <a href="https://daily-devops.net/posts/dotnet-10-cli-devops/">.NET CLI 10 – Microsoft Finally Realizes DevOps Exists</a>. <code>dotnet watch</code> now mirrors <code>dotnet run</code>&rsquo;s device-picker flow for MAUI and mobile targets. Fish shell completions land at parity with Bash, Zsh, and PowerShell. OpenTelemetry replaces Application Insights for CLI telemetry, so the <code>dotnet</code> command now emits OTel signals to anyone who wants to collect them.</p>
-<p>More forward-looking: the SDK lays the foundation for a NativeAOT-compiled <code>dotnet</code> driver. Faster startup is the long game; Preview 4 doesn&rsquo;t ship the AOT-driver itself, but the entry point has been carved out. Partial Ready-to-Run for upstack tooling continues to shrink SDK archive size. The direction set in .NET 10 (DevOps-grade ergonomics, machine-readable output, container-aware defaults) is consolidating, not reinventing.</p>
+<p>The <a href="https://github.com/dotnet/core/blob/main/release-notes/11.0/preview/preview4/sdk.md" target="_blank" rel="noopener external noreferrer">Preview 4 SDK notes</a> continue the thread I picked up in <a href="https://daily-devops.net/posts/dotnet-10-cli-devops/">.NET CLI 10 – Microsoft Finally Realizes DevOps Exists</a>. <code>dotnet watch</code> now mirrors <code>dotnet run</code>&rsquo;s device-picker flow for MAUI and mobile targets. Fish shell completions land at parity with Bash, Zsh, and PowerShell. OpenTelemetry replaces Application Insights for CLI telemetry. That is an internal change: the collected data and the opt-out via <code>DOTNET_CLI_TELEMETRY_OPTOUT</code> stay the same.</p>
+<p>More forward-looking: the SDK lays the foundation for a NativeAOT-compiled <code>dotnet</code> driver. Faster startup is the long game; Preview 4 doesn&rsquo;t ship the AOT-driver itself, but the entry point has been carved out. SDK archives also keep shrinking, because tool-only assemblies are no longer precompiled. The direction set in .NET 10 (DevOps-grade ergonomics, machine-readable output, container-aware defaults) is consolidating, not reinventing.</p>
 
 
 
@@ -2187,7 +2188,7 @@
 			<tr>
 					<td><a href="https://github.com/dotnet/csharplang/issues/9704" target="_blank" rel="noopener external noreferrer">Unsafe evolution</a></td>
 					<td><a href="https://github.com/dotnet/roslyn/issues/81207" target="_blank" rel="noopener external noreferrer">Merged as preview (p2 / VS 18.6)</a></td>
-					<td>API contract evolution in unsafe contexts</td>
+					<td><code>unsafe</code> marks operations and members, not types</td>
 			</tr>
 			<tr>
 					<td><a href="https://github.com/dotnet/csharplang/issues/8887" target="_blank" rel="noopener external noreferrer">Collection expression arguments</a></td>
@@ -2265,7 +2266,7 @@
 
 <h2 id="verdict"><a href="https://daily-devops.net/posts/dotnet-11-roadmap/#verdict" title="Verdict">Verdict</a></h2>
 <p>.NET 11 is the most substantive STS release I can remember in the .NET Core era. Union types in C# 15, with compiler support in Preview 2 and IDE integration in Preview 3, close out an eight-year language-design conversation. Runtime-async by default in the BCL and ASP.NET Core shared framework changes the allocation profile of every async-heavy application without a source change. The Process API expansion removes a category of hand-rolled CLI orchestration code from every codebase that has ever shelled out. EF Core&rsquo;s vector search and JSON integration raise the floor on what an LOB EF Core stack can do without leaving the ORM.</p>
-<p>The cycle says STS releases are for library authors and early adopters. The contents say otherwise. If you build .NET software in 2026 (even on .NET 10 LTS), the work landing in .NET 11 is what your code will be running on by November 2027 at the latest. Read the previews now, not at GA.</p>
+<p>The cycle says STS releases are for library authors and early adopters. The contents say otherwise. If you build .NET software in 2026 (even on .NET 10 LTS), the work landing in .NET 11 is what your code will be running on by November 2028 at the latest. Read the previews now, not at GA.</p>
 <blockquote>
 <p>The STS / LTS rhythm is a support-window decision, not a relevance decision. .NET 11 is shipping the runtime and language work that will define the next LTS.</p>
 </blockquote>
@@ -2276,7 +2277,7 @@
     <link href="https://daily-devops.net/posts/dotnet-source-generators-hidden-costs/" rel="alternate" type="text/html"/>
     <id>https://daily-devops.net/posts/dotnet-source-generators-hidden-costs/</id>
     <published>2026-05-07T17:00:00+02:00</published>
-    <updated>2026-05-26T10:22:03+02:00</updated>
+    <updated>2026-12-30T00:17:22+01:00</updated>
     <summary>You added a NuGet package and your build jumped from 2 to 8 seconds. That package ships a source generator. Here is what it costs and how to find out.</summary>
     <author>
       <name>Martin Stühmer</name><email>martin@daily-devops.net</email>
@@ -2297,7 +2298,7 @@
 
 <h2 id="what-source-generators-actually-do-on-every-build"><a href="https://daily-devops.net/posts/dotnet-source-generators-hidden-costs/#what-source-generators-actually-do-on-every-build" title="What Source Generators Actually Do (On Every Build)">What Source Generators Actually Do (On Every Build)</a></h2>
 <p>The mental model most developers have: source generators run once, generate some code, done. That is wrong.</p>
-<p>Source generators run as part of the Roslyn compilation pipeline. Every time you build (full build, incremental build, background build triggered by saving a file), every registered generator runs. Not optionally. Not conditionally. Every time.</p>
+<p>Source generators run as part of the Roslyn compilation pipeline. Every time the compiler runs for a project (full build, incremental build with changed inputs, background compilation in the IDE), every registered generator is invoked. The one exception: if nothing changed, MSBuild skips the compile step, and the generators with it.</p>
 <p>A typical mid-sized .NET solution in 2025 has more active source generators than you think. Add them up:</p>
 <table>
 	<thead>
@@ -2313,11 +2314,7 @@
 			</tr>
 			<tr>
 					<td><code>System.Text.Json</code></td>
-					<td><code>JsonSerializerSourceGenerator</code></td>
-			</tr>
-			<tr>
-					<td><code>AutoMapper.Extensions.Microsoft.DependencyInjection</code></td>
-					<td>Mapping generator</td>
+					<td><code>JsonSourceGenerator</code></td>
 			</tr>
 			<tr>
 					<td><code>Mapperly</code></td>
@@ -2328,12 +2325,8 @@
 					<td>Multiple generators</td>
 			</tr>
 			<tr>
-					<td>Any DI framework</td>
+					<td>Some DI libraries</td>
 					<td>Registration generator</td>
-			</tr>
-			<tr>
-					<td>Any gRPC tooling</td>
-					<td>Service/client generator</td>
 			</tr>
 	</tbody>
 </table>
@@ -2346,7 +2339,7 @@
 <p>Not all source generators are created equal. This distinction matters enormously for build performance.</p>
 <p><strong><code>ISourceGenerator</code></strong>: the original API from .NET 5. Receives the full compilation. Runs completely on every build. No caching, no incremental logic. If you have one of these, you pay full price every time regardless of what changed.</p>
 <p><strong><code>IIncrementalGenerator</code></strong>: introduced in .NET 6. Uses a pipeline model that tracks which inputs actually changed. If your code change does not affect the generator&rsquo;s inputs, the generator produces cached output and skips real work. Used correctly, incremental generators approach zero cost on unchanged code.</p>
-<p>The catch: many popular NuGet packages still ship <code>ISourceGenerator</code> implementations. The API is not deprecated. There is no warning when you install a non-incremental generator. You find out at build time.</p>
+<p>The catch: many popular NuGet packages still ship <code>ISourceGenerator</code> implementations. <code>ISourceGenerator</code> is deprecated in favor of <code>IIncrementalGenerator</code>, but existing implementations keep working, and there is no warning when you install a non-incremental generator. You find out at build time.</p>
 
 
 
@@ -2358,25 +2351,25 @@
 
 
 <h3 id="binary-log"><a href="https://daily-devops.net/posts/dotnet-source-generators-hidden-costs/#binary-log" title="Binary Log">Binary Log</a></h3>
-<div class="highlight"><pre tabindex="0" class="chroma"><code class="language-bash" data-lang="bash"><span class="line"><span class="cl">dotnet build -bl
-</span></span></code></pre></div><p>This produces <code>msbuild.binlog</code> in your project directory. Open it with <a href="https://msbuildlog.com/" target="_blank" rel="noopener external noreferrer">MSBuild Structured Log Viewer</a>. Search for <code>GeneratorDriver</code> or <code>RunGenerators</code>. You will see each generator, its execution time, and how often it ran.</p>
+<div class="highlight"><pre tabindex="0" class="chroma"><code class="language-bash" data-lang="bash"><span class="line"><span class="cl">dotnet build --no-incremental -bl -p:ReportAnalyzer<span class="o">=</span><span class="nb">true</span>
+</span></span></code></pre></div><p>This produces <code>msbuild.binlog</code> in your project directory. Open it with <a href="https://msbuildlog.com/" target="_blank" rel="noopener external noreferrer">MSBuild Structured Log Viewer</a>. Search for <code>Total generator execution time</code>. Below it you will see each generator and its execution time for every compiler call.</p>
 <p>A real example from a project I worked on:</p>
-<div class="highlight"><pre tabindex="0" class="chroma"><code class="language-txt" data-lang="txt"><span class="line"><span class="cl">RunGenerators (net9.0)
-</span></span><span class="line"><span class="cl">  ├── JsonSerializerSourceGenerator    42ms
+<div class="highlight"><pre tabindex="0" class="chroma"><code class="language-txt" data-lang="txt"><span class="line"><span class="cl">Total generator execution time (net9.0)
+</span></span><span class="line"><span class="cl">  ├── JsonSourceGenerator              42ms
 </span></span><span class="line"><span class="cl">  ├── LoggerMessageGenerator            8ms
-</span></span><span class="line"><span class="cl">  ├── MapperlyGenerator               890ms   ← problem
-</span></span><span class="line"><span class="cl">  └── AutoMapperGenerator             340ms   ← problem
+</span></span><span class="line"><span class="cl">  ├── MapperGenerator (Mapperly)      890ms   ← problem
+</span></span><span class="line"><span class="cl">  └── Second mapping generator        340ms   ← problem
 </span></span></code></pre></div><p>That is 1.2 seconds per build from two mapping generators. At 300 builds per day (realistic for an active developer with file-save triggers), that is 6 minutes of daily waste. Per developer. On a 5-person team: 30 minutes every day.</p>
 
 
 
 
 <h3 id="roslyn-generator-timing"><a href="https://daily-devops.net/posts/dotnet-source-generators-hidden-costs/#roslyn-generator-timing" title="Roslyn Generator Timing">Roslyn Generator Timing</a></h3>
-<p>For finer granularity, set the <code>ReportAnalyzer</code> property:</p>
+<p>To make this permanent, set the <code>ReportAnalyzer</code> property:</p>
 <div class="highlight"><pre tabindex="0" class="chroma"><code class="language-xml" data-lang="xml"><span class="line"><span class="cl"><span class="nt">&lt;PropertyGroup&gt;</span>
 </span></span><span class="line"><span class="cl">  <span class="nt">&lt;ReportAnalyzer&gt;</span>true<span class="nt">&lt;/ReportAnalyzer&gt;</span>
 </span></span><span class="line"><span class="cl"><span class="nt">&lt;/PropertyGroup&gt;</span>
-</span></span></code></pre></div><p>Build output will include per-generator timing in milliseconds. Slower and less detailed than binlog, but useful for quick checks without installing additional tools.</p>
+</span></span></code></pre></div><p>Build output will include per-generator timing in seconds, but only with <code>-v:detailed</code> or in the binlog. Useful for quick checks without installing additional tools.</p>
 
 
 
@@ -2384,8 +2377,8 @@
 <h2 id="multi-targeting-multiplies-everything"><a href="https://daily-devops.net/posts/dotnet-source-generators-hidden-costs/#multi-targeting-multiplies-everything" title="Multi-Targeting Multiplies Everything">Multi-Targeting Multiplies Everything</a></h2>
 <p>Here is the cost multiplier nobody mentions in the documentation:</p>
 <div class="highlight"><pre tabindex="0" class="chroma"><code class="language-xml" data-lang="xml"><span class="line"><span class="cl"><span class="nt">&lt;TargetFrameworks&gt;</span>net8.0;net9.0<span class="nt">&lt;/TargetFrameworks&gt;</span>
-</span></span></code></pre></div><p>Every source generator runs once per target framework. Two targets: double the cost. Three targets: triple. That MapperlyGenerator eating 890ms? Now it costs 1,780ms on every build. Every registered generator, every target, every time.</p>
-<p>Library authors supporting <code>net6.0;net7.0;net8.0;net9.0</code> and shipping a non-incremental generator are imposing a 4× multiplier on every consumer of their package.</p>
+</span></span></code></pre></div><p>Every source generator runs once per target framework. Two targets: double the cost. Three targets: triple. That MapperGenerator eating 890ms? Now it costs 1,780ms on every build. Every registered generator, every target, every time.</p>
+<p>Library authors targeting <code>net6.0;net7.0;net8.0;net9.0</code> pay a 4× multiplier in their own build. For consumers of a package that ships a generator, only the number of target frameworks in the consuming project counts.</p>
 
 
 
@@ -2393,9 +2386,9 @@
 <h2 id="hot-reload-the-silent-incompatibility"><a href="https://daily-devops.net/posts/dotnet-source-generators-hidden-costs/#hot-reload-the-silent-incompatibility" title="Hot Reload: The Silent Incompatibility">Hot Reload: The Silent Incompatibility</a></h2>
 <p>Source generators and <a href="https://learn.microsoft.com/en-us/dotnet/core/tools/dotnet-watch" target="_blank" rel="noopener external noreferrer">.NET Hot Reload</a> have a complicated relationship.</p>
 <p>Hot Reload works by applying incremental changes to a running process without a full restart. Source generators complicate this because the generated code might need to change when your code changes, and the Hot Reload mechanism cannot always determine whether that is safe.</p>
-<p>The result: if your project has source generators that interact with the code you changed, Hot Reload silently falls back to a full rebuild and restart. The <code>dotnet watch</code> output tells you this happened:</p>
-<div class="highlight"><pre tabindex="0" class="chroma"><code class="language-txt" data-lang="txt"><span class="line"><span class="cl">warn: Hot reload of changes succeeded but some changes required application restart.
-</span></span></code></pre></div><p>You lose the instant feedback loop that makes Hot Reload valuable. With several active generators, you may find Hot Reload effectively never works for your use case.</p>
+<p>The result: if your change makes a generator emit code that cannot be applied to the running process, Hot Reload needs a rebuild and restart. Edits whose generated output stays the same or changes in a supported way are still applied. The <code>dotnet watch</code> output tells you when a restart is needed:</p>
+<div class="highlight"><pre tabindex="0" class="chroma"><code class="language-txt" data-lang="txt"><span class="line"><span class="cl">dotnet watch 🔥 Restart is needed to apply the changes.
+</span></span></code></pre></div><p>You lose the instant feedback loop that makes Hot Reload valuable. With generators that react badly to frequent edits, you may find Hot Reload rarely helps for your use case.</p>
 <p>To diagnose which generators break Hot Reload, temporarily remove them one by one and observe whether <code>dotnet watch</code> starts applying changes without restart.</p>
 
 
@@ -2403,14 +2396,14 @@
 
 <h2 id="ide-latency-the-intellisense-tax"><a href="https://daily-devops.net/posts/dotnet-source-generators-hidden-costs/#ide-latency-the-intellisense-tax" title="IDE Latency: The IntelliSense Tax">IDE Latency: The IntelliSense Tax</a></h2>
 <p>Source generators run in the background inside Visual Studio and Rider to keep generated code available for IntelliSense, navigation, and error highlighting. This is a continuous background process, not just a build-time concern.</p>
-<p>Non-incremental generators re-run whenever the IDE detects a change to your syntax tree. Type a character, save a file, the generator chain kicks off. If your generators are slow, you experience this as:</p>
+<p>How often they run depends on the IDE. Visual Studio has a source generator execution option under the advanced C# text editor settings: in Automatic mode generators run after any change, in Balanced mode only after saving or building. In Automatic mode, typing a character is enough to kick off the generator chain. If your generators are slow, you experience this as:</p>
 <ul>
 <li>IntelliSense suggestions appearing late or disappearing temporarily</li>
 <li>&ldquo;Analyzing&hellip;&rdquo; spinners that block navigation</li>
 <li><code>Go to Definition</code> jumping to stale generated code</li>
 <li>Intermittent red squiggles on valid code</li>
 </ul>
-<p>This is hard to attribute directly because IDEs do not surface per-generator timings in their UI. The binlog approach does not help here either since that measures CLI builds. Your best signal is disabling generators one at a time via <code>&lt;Analyzer Remove=&quot;...&quot; /&gt;</code> and observing whether IDE responsiveness improves.</p>
+<p>This is hard to attribute directly because IDEs do not surface per-generator timings in their UI. The binlog approach does not help here either since that measures CLI builds. Your best signal is disabling generators one at a time via <code>&lt;Analyzer Remove=&quot;...&quot; /&gt;</code> inside an MSBuild target (see Mitigation Strategies) and observing whether IDE responsiveness improves.</p>
 
 
 
@@ -2437,7 +2430,7 @@
 <h2 id="how-to-check-whether-a-generator-is-incremental"><a href="https://daily-devops.net/posts/dotnet-source-generators-hidden-costs/#how-to-check-whether-a-generator-is-incremental" title="How to Check Whether a Generator Is Incremental">How to Check Whether a Generator Is Incremental</a></h2>
 <p>Before adding a package that ships a source generator, check whether its generator implements <code>IIncrementalGenerator</code>.</p>
 <p>The fast way: look at the package&rsquo;s GitHub repository and search for <code>IIncrementalGenerator</code> vs <code>ISourceGenerator</code>. If the generator implements <code>ISourceGenerator</code>, it is non-incremental.</p>
-<p>The programmatic way: inspect the assembly directly.</p>
+<p>The programmatic way: inspect the assembly directly. The project running this code needs a reference to the <code>Microsoft.CodeAnalysis.CSharp</code> package in at least the version the generator was built against.</p>
 <div class="highlight"><pre tabindex="0" class="chroma"><code class="language-csharp" data-lang="csharp"><span class="line"><span class="cl"><span class="k">using</span> <span class="nn">System.Reflection</span><span class="p">;</span>
 </span></span><span class="line"><span class="cl">
 </span></span><span class="line"><span class="cl"><span class="kt">var</span> <span class="n">assembly</span> <span class="p">=</span> <span class="n">Assembly</span><span class="p">.</span><span class="n">LoadFrom</span><span class="p">(</span><span class="s">&#34;path/to/generator.dll&#34;</span><span class="p">);</span>
@@ -2464,13 +2457,15 @@
 </span></span><span class="line"><span class="cl">  <span class="nt">&lt;EmitCompilerGeneratedFiles&gt;</span>true<span class="nt">&lt;/EmitCompilerGeneratedFiles&gt;</span>
 </span></span><span class="line"><span class="cl">  <span class="nt">&lt;CompilerGeneratedFilesOutputPath&gt;</span>$(BaseIntermediateOutputPath)Generated<span class="nt">&lt;/CompilerGeneratedFilesOutputPath&gt;</span>
 </span></span><span class="line"><span class="cl"><span class="nt">&lt;/PropertyGroup&gt;</span>
-</span></span></code></pre></div><p>This writes generated files to disk. You can commit them to source control and exclude the generator from CI builds when inputs have not changed. Adds complexity; worth it for slow generators on large projects.</p>
+</span></span></code></pre></div><p>This writes generated files to disk; it does not make the generator run less often. To commit them and exclude the generator from CI builds, use an output folder outside <code>obj</code> (which is normally ignored by Git) and add <code>&lt;Compile Remove=&quot;Generated/**/*.cs&quot; /&gt;</code> for builds in which the generator is active, otherwise the types are defined twice. Adds complexity; worth it for slow generators on large projects.</p>
 <p><strong>Isolate generators to dedicated projects:</strong></p>
 <p>Split your solution so that the code triggering expensive generators lives in a dedicated project that changes rarely. The generator only runs when that project rebuilds, not on every change to your main project.</p>
 <p><strong>Disable generators in specific configurations:</strong></p>
-<div class="highlight"><pre tabindex="0" class="chroma"><code class="language-xml" data-lang="xml"><span class="line"><span class="cl"><span class="nt">&lt;ItemGroup</span> <span class="na">Condition=</span><span class="s">&#34;&#39;$(Configuration)&#39; == &#39;Debug&#39;&#34;</span><span class="nt">&gt;</span>
-</span></span><span class="line"><span class="cl">  <span class="nt">&lt;Analyzer</span> <span class="na">Remove=</span><span class="s">&#34;@(Analyzer)&#34;</span> <span class="na">Condition=</span><span class="s">&#34;&#39;%(Filename)&#39; == &#39;SlowGenerator&#39;&#34;</span> <span class="nt">/&gt;</span>
-</span></span><span class="line"><span class="cl"><span class="nt">&lt;/ItemGroup&gt;</span>
+<div class="highlight"><pre tabindex="0" class="chroma"><code class="language-xml" data-lang="xml"><span class="line"><span class="cl"><span class="nt">&lt;Target</span> <span class="na">Name=</span><span class="s">&#34;DisableSlowGenerator&#34;</span> <span class="na">BeforeTargets=</span><span class="s">&#34;CoreCompile&#34;</span> <span class="na">Condition=</span><span class="s">&#34;&#39;$(Configuration)&#39; == &#39;Debug&#39;&#34;</span><span class="nt">&gt;</span>
+</span></span><span class="line"><span class="cl">  <span class="nt">&lt;ItemGroup&gt;</span>
+</span></span><span class="line"><span class="cl">    <span class="nt">&lt;Analyzer</span> <span class="na">Remove=</span><span class="s">&#34;@(Analyzer)&#34;</span> <span class="na">Condition=</span><span class="s">&#34;&#39;%(Filename)&#39; == &#39;SlowGenerator&#39;&#34;</span> <span class="nt">/&gt;</span>
+</span></span><span class="line"><span class="cl">  <span class="nt">&lt;/ItemGroup&gt;</span>
+</span></span><span class="line"><span class="cl"><span class="nt">&lt;/Target&gt;</span>
 </span></span></code></pre></div><p>Use this sparingly. It can cause the Debug build to diverge from Release in ways that mask real errors.</p>
 <p><strong>Profile before optimizing:</strong></p>
 <p>Measure with binlog first. The generator you suspect is slow is often not the actual problem. The one you never thought about frequently is.</p>
@@ -2493,7 +2488,7 @@
     <link href="https://daily-devops.net/posts/dotnet-advanced-logging/" rel="alternate" type="text/html"/>
     <id>https://daily-devops.net/posts/dotnet-advanced-logging/</id>
     <published>2025-12-23T17:00:00+01:00</published>
-    <updated>2026-05-26T10:22:03+02:00</updated>
+    <updated>2026-12-30T00:21:10+01:00</updated>
     <summary>Most .NET teams log 50MB per request and still can&#39;t diagnose the 3 AM outage. Fix the anti-patterns that turn observability into expensive noise.</summary>
     <author>
       <name>Martin Stühmer</name><email>martin@daily-devops.net</email>
@@ -2527,7 +2522,7 @@
 <p>This is not just wrong. It&rsquo;s catastrophically wrong. And I can prove it with concrete math and real-world consequences.</p>
 <p><strong>The Reality of Excessive Logging</strong></p>
 <p>Let&rsquo;s walk through a concrete example. Consider a typical e-commerce order processing request that touches multiple services. A well-intentioned developer adds &ldquo;detailed diagnostic logging&rdquo; at every single step—serializing objects, logging variable states, capturing full request/response payloads. It seems reasonable. It looks thorough. It feels safe.</p>
-<p>Then production hits real load. Assume 100 requests per second, each with 5 MB of unfiltered diagnostic data. That&rsquo;s 500 MB per second of logs flowing into your systems. Your log ingestion pipeline starts struggling. You&rsquo;re either dropping logs or compressing aggressively (and losing critical detail). Your monthly storage bill—depending on your tool and retention policy—can easily escalate from a comfortable $200 to several thousand dollars. The actual impact varies depending on your setup: Application Insights charges per GB ingested, Datadog per host/span volume, Elasticsearch per GB stored. It&rsquo;s not always catastrophic, but it&rsquo;s significant enough to force painful cost-cutting decisions.</p>
+<p>Then production hits real load. Assume 100 requests per second, each with 5 MB of unfiltered diagnostic data. That&rsquo;s 500 MB per second of logs flowing into your systems. Your log ingestion pipeline starts struggling. You&rsquo;re either dropping logs or compressing aggressively (and losing critical detail). Even if only a thousandth of that ever gets stored (about 43 GB per day), your monthly bill—depending on your tool and retention policy—can easily escalate from a comfortable $200 to several thousand dollars. The actual impact varies depending on your setup: Application Insights charges per GB ingested, Datadog bills logs per GB ingested and per indexed event, Elasticsearch per GB stored. It&rsquo;s not always catastrophic, but it&rsquo;s significant enough to force painful cost-cutting decisions.</p>
 <p>But more importantly than cost, here&rsquo;s what actually happens in practice:</p>
 <ol>
 <li><strong>Search becomes genuinely frustrating.</strong> With gigabytes of noise, finding a specific error means sifting through thousands of irrelevant entries. A query for &ldquo;payment timeout&rdquo; returns 500 results. Which one is actually yours? You don&rsquo;t know.</li>
@@ -2562,7 +2557,7 @@
 <h2 id="anti-pattern-3-logging-without-correlation"><a href="https://daily-devops.net/posts/dotnet-advanced-logging/#anti-pattern-3-logging-without-correlation" title="Anti-Pattern 3: Logging Without Correlation">Anti-Pattern 3: Logging Without Correlation</a></h2>
 <p>A customer reports: &ldquo;My order didn&rsquo;t process.&rdquo; In a microservices architecture, that single request touched four different services. Now you&rsquo;re essentially a detective trying to solve a mystery.</p>
 <p>Without correlation IDs, finding the relevant logs across four different services becomes tedious, frustrating detective work. You search for &ldquo;order timeout&rdquo; and get 6 different orders from across the entire day. Which one is actually theirs? You cross-reference timestamps. You check payment logs. You check warehouse logs. You piece together a story. 30 minutes later, you finally find it. By then, the incident is already over. The customer has called your support team twice. You&rsquo;re exhausted.</p>
-<p>With proper correlation, one single trace ID connects everything together. ASP.NET Core generates this automatically—it&rsquo;s called HttpContext.TraceIdentifier. The same trace ID flows through every log entry for that specific request, across every service it touches. When a customer reports &ldquo;my order didn&rsquo;t process,&rdquo; you search by that one trace ID and see every step: API received it, validation passed, payment service timed out, warehouse was never notified. Done. You understand the entire story in 30 seconds instead of 30 minutes.</p>
+<p>With proper correlation, one single trace ID connects everything together. ASP.NET Core generates this automatically: it&rsquo;s the <code>TraceId</code> of <code>Activity.Current</code>, not <code>HttpContext.TraceIdentifier</code>, which is only a request ID local to one service. The same trace ID flows through every log entry for that specific request, across every service it touches. When a customer reports &ldquo;my order didn&rsquo;t process,&rdquo; you search by that one trace ID and see every step: API received it, validation passed, payment service timed out, warehouse was never notified. Done. You understand the entire story in 30 seconds instead of 30 minutes.</p>
 <p>The W3C Trace Context standard makes this correlation work across service boundaries. It&rsquo;s built into ASP.NET Core natively. You get it for free. But there&rsquo;s a crucial requirement: you have to structure your logs so the trace ID is actually queryable—which means using structured logging (key-value pairs, not free-form text blobs).</p>
 
 
@@ -2589,7 +2584,7 @@
 <p>This is exactly the kind of hidden performance killer that shows up and hurts production but not in load tests. Because load tests usually don&rsquo;t add this kind of logging to their code paths.</p>
 <p><strong>The Solution: Source-Generated Logging</strong></p>
 <p>Source-generated logging (LoggerMessage attribute, .NET 6+) completely flips this on its head. The compiler generates code at build time that knows: &ldquo;this parameter matters, that one doesn&rsquo;t. Here&rsquo;s the most efficient way to capture and format it.&rdquo; No runtime template parsing. No boxing. No wasted string allocation. Zero overhead when disabled.</p>
-<p>A clarification: the performance gain is primarily noticeable in high-frequency logging scenarios (thousands of calls per second). For low-frequency events like error logging or rare business events, the difference is measurable but not dramatic. The real power of LoggerMessage is its consistency across high-volume paths. Also worth noting: LoggerMessage requires <code>partial</code> methods, which means you can&rsquo;t use it everywhere—instance methods on regular classes need to be static partials, which limits where you can apply this pattern.</p>
+<p>A clarification: the performance gain is primarily noticeable in high-frequency logging scenarios (thousands of calls per second). For low-frequency events like error logging or rare business events, the difference is measurable but not dramatic. The real power of LoggerMessage is its consistency across high-volume paths. Also worth noting: LoggerMessage requires <code>partial</code> methods, which means the containing class has to be <code>partial</code> too. Instance methods work as well, as long as the class has an <code>ILogger</code> field (or, since .NET 9, an <code>ILogger</code> primary constructor parameter).</p>
 <p>I wrote extensively about this pattern in my <a href="https://daily-devops.net/posts/compositeformat-performance-boost/">CompositeFormat article</a>, where I showed concretely how parsing overhead compounds at scale. The same principle applies here: parse once (at compile time), use a thousand times (at runtime). Source-generated logging is the logging equivalent of that core optimization. It delivers measurably better performance. It means measurably lower CPU usage. And the code is even cleaner and more maintainable.</p>
 
 
@@ -2662,7 +2657,7 @@ For an API service: request validation → business logic → response serializa
 <h3 id="step-5-use-sampling-for-scale"><a href="https://daily-devops.net/posts/dotnet-advanced-logging/#step-5-use-sampling-for-scale" title="Step 5: Use Sampling for Scale">Step 5: Use Sampling for Scale</a></h3>
 <p>You can&rsquo;t keep every single log entry. But you actually don&rsquo;t need to. Use context-aware, intelligent sampling:</p>
 <ul>
-<li>Keep 100% of errors and warnings (these are rare and valuable)</li>
+<li>Keep 100% of errors (these are rare and valuable)</li>
 <li>For information logs, consider adaptive sampling: sample heavily on errors (100%), moderately on warnings (50%), lightly on success paths (5-10%)</li>
 <li>Disable debug logs in production entirely (add them on-demand when troubleshooting a specific incident)</li>
 </ul>
@@ -2699,7 +2694,7 @@ For an API service: request validation → business logic → response serializa
     <link href="https://daily-devops.net/posts/healthchecks-5-0/" rel="alternate" type="text/html"/>
     <id>https://daily-devops.net/posts/healthchecks-5-0/</id>
     <published>2025-11-20T23:00:00+01:00</published>
-    <updated>2026-05-26T10:22:03+02:00</updated>
+    <updated>2026-12-30T00:17:22+01:00</updated>
     <summary>HealthChecks 5.0 ships 27+ targeted AWS/Azure/GCP, graph, vector, streaming and AI probes and removes inheritance boilerplate via source generation.
 </summary>
     <author>
@@ -2757,12 +2752,12 @@ For an API service: request validation → business logic → response serializa
 			<tr>
 					<td><a href="https://www.nuget.org/packages/NetEvolve.HealthChecks.AWS.DynamoDB" target="_blank" rel="noopener external noreferrer"><em><strong>NetEvolve.HealthChecks.AWS.DynamoDB</strong></em></a></td>
 					<td>Cloud / AWS NoSQL</td>
-					<td>Table read/write probe &amp; throughput sanity</td>
+					<td>Table metadata lookup (<code>DescribeTable</code>)</td>
 			</tr>
 			<tr>
 					<td><a href="https://www.nuget.org/packages/NetEvolve.HealthChecks.AWS.EC2" target="_blank" rel="noopener external noreferrer"><em><strong>NetEvolve.HealthChecks.AWS.EC2</strong></em></a></td>
 					<td>Cloud / AWS Compute</td>
-					<td>Instance reachability &amp; state drift detection</td>
+					<td>Running or pending instance for a key pair</td>
 			</tr>
 			<tr>
 					<td><a href="https://www.nuget.org/packages/NetEvolve.HealthChecks.Azure.EventHubs" target="_blank" rel="noopener external noreferrer"><em><strong>NetEvolve.HealthChecks.Azure.EventHubs</strong></em></a></td>
@@ -2782,12 +2777,12 @@ For an API service: request validation → business logic → response serializa
 			<tr>
 					<td><a href="https://www.nuget.org/packages/NetEvolve.HealthChecks.GCP.Firestore" target="_blank" rel="noopener external noreferrer"><em><strong>NetEvolve.HealthChecks.GCP.Firestore</strong></em></a></td>
 					<td>Cloud / GCP NoSQL</td>
-					<td>Document CRUD path liveness</td>
+					<td>Document read path liveness</td>
 			</tr>
 			<tr>
 					<td><a href="https://www.nuget.org/packages/NetEvolve.HealthChecks.GCP.PubSub" target="_blank" rel="noopener external noreferrer"><em><strong>NetEvolve.HealthChecks.GCP.PubSub</strong></em></a></td>
 					<td>Cloud / GCP Messaging</td>
-					<td>Topic existence &amp; publish viability</td>
+					<td>Publisher API reachability (topic list)</td>
 			</tr>
 			<tr>
 					<td><a href="https://www.nuget.org/packages/NetEvolve.HealthChecks.GCP" target="_blank" rel="noopener external noreferrer"><em><strong>NetEvolve.HealthChecks.GCP</strong></em></a></td>
@@ -2807,22 +2802,22 @@ For an API service: request validation → business logic → response serializa
 			<tr>
 					<td><a href="https://www.nuget.org/packages/NetEvolve.HealthChecks.Couchbase" target="_blank" rel="noopener external noreferrer"><em><strong>NetEvolve.HealthChecks.Couchbase</strong></em></a></td>
 					<td>Database / KV+Document</td>
-					<td>Bucket availability &amp; KV latency</td>
+					<td>Cluster ping (KV &amp; query service)</td>
 			</tr>
 			<tr>
 					<td><a href="https://www.nuget.org/packages/NetEvolve.HealthChecks.CouchDb" target="_blank" rel="noopener external noreferrer"><em><strong>NetEvolve.HealthChecks.CouchDb</strong></em></a></td>
 					<td>Database / Document</td>
-					<td>Endpoint status &amp; database listing touch</td>
+					<td>Database existence (HEAD request)</td>
 			</tr>
 			<tr>
 					<td><a href="https://www.nuget.org/packages/NetEvolve.HealthChecks.EventStoreDb" target="_blank" rel="noopener external noreferrer"><em><strong>NetEvolve.HealthChecks.EventStoreDb</strong></em></a></td>
 					<td>Database / Event Sourcing</td>
-					<td>Gossip / cluster info &amp; stream probe</td>
+					<td>Reads the latest event from all streams</td>
 			</tr>
 			<tr>
 					<td><a href="https://www.nuget.org/packages/NetEvolve.HealthChecks.InfluxDB" target="_blank" rel="noopener external noreferrer"><em><strong>NetEvolve.HealthChecks.InfluxDB</strong></em></a></td>
 					<td>Database / Time-Series</td>
-					<td>Ping + test measurement write/read</td>
+					<td>Server ping</td>
 			</tr>
 			<tr>
 					<td><a href="https://www.nuget.org/packages/NetEvolve.HealthChecks.JanusGraph" target="_blank" rel="noopener external noreferrer"><em><strong>NetEvolve.HealthChecks.JanusGraph</strong></em></a></td>
@@ -2842,7 +2837,7 @@ For an API service: request validation → business logic → response serializa
 			<tr>
 					<td><a href="https://www.nuget.org/packages/NetEvolve.HealthChecks.Milvus" target="_blank" rel="noopener external noreferrer"><em><strong>NetEvolve.HealthChecks.Milvus</strong></em></a></td>
 					<td>Database / Vector</td>
-					<td>Collection existence &amp; vector insertion sanity</td>
+					<td>Server health status</td>
 			</tr>
 			<tr>
 					<td><a href="https://www.nuget.org/packages/NetEvolve.HealthChecks.MySql.Devart" target="_blank" rel="noopener external noreferrer"><em><strong>NetEvolve.HealthChecks.MySql.Devart</strong></em></a></td>
@@ -2862,7 +2857,7 @@ For an API service: request validation → business logic → response serializa
 			<tr>
 					<td><a href="https://www.nuget.org/packages/NetEvolve.HealthChecks.OpenSearch" target="_blank" rel="noopener external noreferrer"><em><strong>NetEvolve.HealthChecks.OpenSearch</strong></em></a></td>
 					<td>Search / Distributed</td>
-					<td>Cluster health &amp; index existence</td>
+					<td>Cluster ping</td>
 			</tr>
 			<tr>
 					<td><a href="https://www.nuget.org/packages/NetEvolve.HealthChecks.Oracle.Devart" target="_blank" rel="noopener external noreferrer"><em><strong>NetEvolve.HealthChecks.Oracle.Devart</strong></em></a></td>
@@ -2872,22 +2867,22 @@ For an API service: request validation → business logic → response serializa
 			<tr>
 					<td><a href="https://www.nuget.org/packages/NetEvolve.HealthChecks.SQLite.Devart" target="_blank" rel="noopener external noreferrer"><em><strong>NetEvolve.HealthChecks.SQLite.Devart</strong></em></a></td>
 					<td>Database / Embedded Relational</td>
-					<td>Devart SQLite file access &amp; pragma ping</td>
+					<td>Devart SQLite file access &amp; trivial query</td>
 			</tr>
 			<tr>
 					<td><a href="https://www.nuget.org/packages/NetEvolve.HealthChecks.Apache.Pulsar" target="_blank" rel="noopener external noreferrer"><em><strong>NetEvolve.HealthChecks.Apache.Pulsar</strong></em></a></td>
 					<td>Messaging / Streaming</td>
-					<td>Tenant lookup &amp; topic metadata probe</td>
+					<td>Reader creation on a health check topic</td>
 			</tr>
 			<tr>
 					<td><a href="https://www.nuget.org/packages/NetEvolve.HealthChecks.Consul" target="_blank" rel="noopener external noreferrer"><em><strong>NetEvolve.HealthChecks.Consul</strong></em></a></td>
 					<td>Registry / Service Discovery</td>
-					<td>Catalog read &amp; KV key presence</td>
+					<td>Cluster leader status</td>
 			</tr>
 			<tr>
 					<td><a href="https://www.nuget.org/packages/NetEvolve.HealthChecks.Ollama" target="_blank" rel="noopener external noreferrer"><em><strong>NetEvolve.HealthChecks.Ollama</strong></em></a></td>
 					<td>AI / LLM Local</td>
-					<td>Model list &amp; lightweight prompt execution sanity</td>
+					<td>Server running status</td>
 			</tr>
 	</tbody>
 </table>
@@ -2913,8 +2908,8 @@ For an API service: request validation → business logic → response serializa
     <link href="https://daily-devops.net/posts/dotnet-10-released/" rel="alternate" type="text/html"/>
     <id>https://daily-devops.net/posts/dotnet-10-released/</id>
     <published>2025-11-13T18:00:00+01:00</published>
-    <updated>2026-05-26T10:22:03+02:00</updated>
-    <summary>.NET 10 ships JIT physical promotion, AVX 10.2 loop vectorization, and C# 14 with LTS support through November 2028. Boring is finally the feature.
+    <updated>2026-12-30T00:21:07+01:00</updated>
+    <summary>.NET 10 ships better JIT codegen for structs, improved loop inversion, and C# 14 with LTS support through November 2028. Boring is finally the feature.
 </summary>
     <author>
       <name>Martin Stühmer</name><email>martin@daily-devops.net</email>
@@ -2927,7 +2922,7 @@ For an API service: request validation → business logic → response serializa
     <category term="microsoft" label="Microsoft"/>
     <category term="performance" label="Performance"/>
     <content type="html"><![CDATA[<p><strong>Microsoft wants you to believe .NET 10 is boring. They&rsquo;re right — and that&rsquo;s the best news we&rsquo;ve had in years.</strong></p>
-<p>After the aggressive pace of .NET 6 through 9, Microsoft has shipped something different: a Long-Term Support release that doesn&rsquo;t try to reinvent the platform. No experimental APIs. No architectural pivots. Just <strong>runtime improvements, compiler optimizations, and tooling refinements</strong> that production systems actually need.</p>
+<p>After the aggressive pace of .NET 6 through 9, Microsoft has shipped something different: a Long-Term Support release that doesn&rsquo;t try to reinvent the platform. Hardly any experimental APIs. No architectural pivots. Just <strong>runtime improvements, compiler optimizations, and tooling refinements</strong> that production systems actually need.</p>
 <p>.NET 10 extends support through <strong>November 2028</strong> — three full years of stability. For teams still recovering from the .NET 8 to .NET 9 migration cycle, that timeline feels like relief.</p>
 <p>But let&rsquo;s be clear: this isn&rsquo;t innovation theater. It&rsquo;s <strong>engineering maturity</strong>. And if you&rsquo;ve been chasing framework updates instead of shipping features, this LTS window is your chance to catch up.</p>
 
@@ -2942,15 +2937,17 @@ For an API service: request validation → business logic → response serializa
 
 
 <h3 id="what-actually-improved"><a href="https://daily-devops.net/posts/dotnet-10-released/#what-actually-improved" title="What Actually Improved">What Actually Improved</a></h3>
-<p>The JIT compiler now performs <strong>physical promotion</strong> of struct members — meaning fewer memory indirections and tighter cache locality. It inlines array interface calls more aggressively and applies <strong>advanced loop vectorization</strong> using AVX 10.2 instructions where supported.</p>
+<p>The JIT compiler extends <strong>physical promotion</strong> of struct members to arguments that share a register, meaning fewer round trips through memory. It devirtualizes and inlines array interface calls and uses graph-based <strong>loop inversion</strong>, which feeds loop cloning and unrolling. AVX 10.2 intrinsics are included too, but disabled by default because no capable hardware is available yet.</p>
 <p><strong>Translated:</strong> your hot paths get faster without code changes.</p>
 <p>Here&rsquo;s a minimal example showing the new <code>Span&lt;T&gt;</code> conversion improvements in C# 14:</p>
-<div class="highlight"><pre tabindex="0" class="chroma"><code class="language-csharp" data-lang="csharp"><span class="line"><span class="cl"><span class="c1">// C# 13: Manual conversion required</span>
-</span></span><span class="line"><span class="cl"><span class="n">ReadOnlySpan</span><span class="p">&lt;</span><span class="kt">char</span><span class="p">&gt;</span> <span class="n">oldWay</span> <span class="p">=</span> <span class="n">myString</span><span class="p">.</span><span class="n">AsSpan</span><span class="p">();</span>
+<div class="highlight"><pre tabindex="0" class="chroma"><code class="language-csharp" data-lang="csharp"><span class="line"><span class="cl"><span class="kt">int</span><span class="p">[]</span> <span class="n">numbers</span> <span class="p">=</span> <span class="p">[</span><span class="m">1</span><span class="p">,</span> <span class="m">2</span><span class="p">,</span> <span class="m">3</span><span class="p">];</span>
 </span></span><span class="line"><span class="cl">
-</span></span><span class="line"><span class="cl"><span class="c1">// C# 14: Implicit conversion from string</span>
-</span></span><span class="line"><span class="cl"><span class="n">ReadOnlySpan</span><span class="p">&lt;</span><span class="kt">char</span><span class="p">&gt;</span> <span class="n">newWay</span> <span class="p">=</span> <span class="n">myString</span><span class="p">;</span>
-</span></span></code></pre></div><p>Subtle? Yes. But in tight loops processing text-heavy workloads, these small reductions in allocations add up.</p>
+</span></span><span class="line"><span class="cl"><span class="c1">// C# 13: Manual conversion required to call a span extension method</span>
+</span></span><span class="line"><span class="cl"><span class="kt">bool</span> <span class="n">oldWay</span> <span class="p">=</span> <span class="n">numbers</span><span class="p">.</span><span class="n">AsSpan</span><span class="p">().</span><span class="n">StartsWith</span><span class="p">([</span><span class="m">1</span><span class="p">,</span> <span class="m">2</span><span class="p">]);</span>
+</span></span><span class="line"><span class="cl">
+</span></span><span class="line"><span class="cl"><span class="c1">// C# 14: The array converts implicitly, even as an extension method receiver</span>
+</span></span><span class="line"><span class="cl"><span class="kt">bool</span> <span class="n">newWay</span> <span class="p">=</span> <span class="n">numbers</span><span class="p">.</span><span class="n">StartsWith</span><span class="p">([</span><span class="m">1</span><span class="p">,</span> <span class="m">2</span><span class="p">]);</span>
+</span></span></code></pre></div><p>Subtle? Yes. But it makes the allocation-free span overloads the easy choice, and in tight loops processing text-heavy workloads that adds up.</p>
 
 
 
@@ -2997,13 +2994,15 @@ For an API service: request validation → business logic → response serializa
 
 
 <h3 id="field-backed-properties"><a href="https://daily-devops.net/posts/dotnet-10-released/#field-backed-properties" title="Field-Backed Properties">Field-Backed Properties</a></h3>
-<p>Previously, auto-properties couldn&rsquo;t expose their backing fields. Now they can:</p>
+<p>Previously, property accessors couldn&rsquo;t reference the compiler-generated backing field. Now they can:</p>
 <div class="highlight"><pre tabindex="0" class="chroma"><code class="language-csharp" data-lang="csharp"><span class="line"><span class="cl"><span class="kd">public</span> <span class="k">class</span> <span class="nc">Configuration</span>
 </span></span><span class="line"><span class="cl"><span class="p">{</span>
-</span></span><span class="line"><span class="cl">    <span class="kd">public</span> <span class="kt">string</span> <span class="n">ApiKey</span> <span class="p">{</span> <span class="k">get</span><span class="p">;</span> <span class="k">set</span><span class="p">;</span> <span class="p">}</span>
-</span></span><span class="line"><span class="cl">
-</span></span><span class="line"><span class="cl">    <span class="c1">// C# 14: Access the backing field directly</span>
-</span></span><span class="line"><span class="cl">    <span class="kd">public</span> <span class="k">void</span> <span class="n">ClearSensitiveData</span> <span class="p">=&gt;</span> <span class="n">field</span> <span class="p">=</span> <span class="kc">null</span><span class="p">;</span> <span class="c1">// &#39;field&#39; keyword references backing field</span>
+</span></span><span class="line"><span class="cl">    <span class="c1">// C# 14: &#39;field&#39; references the compiler-generated backing field</span>
+</span></span><span class="line"><span class="cl">    <span class="kd">public</span> <span class="kt">string?</span> <span class="n">ApiKey</span>
+</span></span><span class="line"><span class="cl">    <span class="p">{</span>
+</span></span><span class="line"><span class="cl">        <span class="k">get</span><span class="p">;</span>
+</span></span><span class="line"><span class="cl">        <span class="k">set</span> <span class="p">=&gt;</span> <span class="n">field</span> <span class="p">=</span> <span class="k">value</span><span class="p">?.</span><span class="n">Trim</span><span class="p">();</span>
+</span></span><span class="line"><span class="cl">    <span class="p">}</span>
 </span></span><span class="line"><span class="cl"><span class="p">}</span>
 </span></span></code></pre></div><p>Small change, but it eliminates the need for manual backing fields when you need direct access.</p>
 
@@ -3022,7 +3021,7 @@ For an API service: request validation → business logic → response serializa
 
 
 <h3 id="whats-still-missing"><a href="https://daily-devops.net/posts/dotnet-10-released/#whats-still-missing" title="What&rsquo;s Still Missing">What&rsquo;s Still Missing</a></h3>
-<p>No async LINQ. No discriminated unions. No pipeline operators.</p>
+<p>No discriminated unions. No pipeline operators.</p>
 <p>Some will call that conservative. I call it <strong>discipline</strong>. C# 14 doesn&rsquo;t rewrite the language — it sharpens the tools we already use.</p>
 
 
@@ -3037,9 +3036,9 @@ For an API service: request validation → business logic → response serializa
 <h3 id="the-breaking-changes-youll-actually-hit"><a href="https://daily-devops.net/posts/dotnet-10-released/#the-breaking-changes-youll-actually-hit" title="The Breaking Changes You&rsquo;ll Actually Hit">The Breaking Changes You&rsquo;ll Actually Hit</a></h3>
 <p>Microsoft lists 47 breaking changes. Most won&rsquo;t affect you. These will:</p>
 <ol>
-<li><strong>ASP.NET Core middleware order enforcement</strong> — if you relied on loose ordering, expect build warnings (and potential runtime surprises).</li>
-<li><strong>Entity Framework Core query translation changes</strong> — some LINQ queries that compiled in EF 8 now require client-side evaluation.</li>
-<li><strong>JsonSerializer default behavior shifts</strong> — particularly around null-handling and type discriminators in polymorphic scenarios.</li>
+<li><strong>ASP.NET Core cookie authentication on API endpoints</strong>: unauthenticated requests to known API endpoints now get a 401 or 403 instead of a redirect to the login page.</li>
+<li><strong>Entity Framework Core query translation changes</strong>: parameterized collections (<code>ids.Contains(...)</code>) are now sent as individual SQL parameters instead of one JSON array, which can change query plans.</li>
+<li><strong>JsonSerializer validation</strong>: types with a property name that conflicts with a metadata property such as <code>$type</code> or a custom type discriminator now throw an <code>InvalidOperationException</code>.</li>
 </ol>
 <p>None of these are blockers. But they will surface during integration testing if you skip unit coverage.</p>
 
@@ -3067,7 +3066,7 @@ For an API service: request validation → business logic → response serializa
 <li>Validate Docker base images if you&rsquo;re containerized (<code>mcr.microsoft.com/dotnet/aspnet:10.0</code>)</li>
 <li>Audit custom Roslyn analyzers — some may not support C# 14 yet</li>
 </ul>
-<p>Run your full test suite. Then run it again with diagnostics enabled. If you see warnings about obsolete APIs, address them now — they&rsquo;ll become errors in .NET 11.</p>
+<p>Run your full test suite. Then run it again with diagnostics enabled. If you see warnings about obsolete APIs, address them now, because obsolete APIs can turn into errors or disappear in a later release.</p>
 
 
 
@@ -3075,7 +3074,7 @@ For an API service: request validation → business logic → response serializa
 <h3 id="when-to-migrate"><a href="https://daily-devops.net/posts/dotnet-10-released/#when-to-migrate" title="When to Migrate">When to Migrate</a></h3>
 <p>If you&rsquo;re on .NET 6 (LTS support ended <strong>November 2024</strong>), you&rsquo;re already late. Move to .NET 10 directly.</p>
 <p>If you&rsquo;re on .NET 8 (LTS ending <strong>November 2026</strong>), you have time — but the sooner you migrate, the longer you benefit from performance improvements in production.</p>
-<p>If you&rsquo;re on .NET 9 (STS ending <strong>November 2026</strong>), migrate during your next sprints. Feel lucky, you might just find a hidden gem in the upgrade. The effort is minimal, and you gain three years of support instead of eighteen months.</p>
+<p>If you&rsquo;re on .NET 9 (STS ending <strong>November 2026</strong>), migrate during your next sprints. Feel lucky, you might just find a hidden gem in the upgrade. The effort is minimal, and you gain three years of support instead of two.</p>
 
 
 
@@ -3108,7 +3107,7 @@ For an API service: request validation → business logic → response serializa
     <link href="https://daily-devops.net/posts/timing-is-the-new-technical-debt/" rel="alternate" type="text/html"/>
     <id>https://daily-devops.net/posts/timing-is-the-new-technical-debt/</id>
     <published>2025-11-12T18:00:00+01:00</published>
-    <updated>2026-05-26T10:22:03+02:00</updated>
+    <updated>2026-12-30T00:21:10+01:00</updated>
     <summary>Why Q1 2026 .NET 10 migration is the most strategic move: proactive dependency management turns release-cycle timing from debt into advantage.
 </summary>
     <author>
@@ -3160,14 +3159,14 @@ Open-source maintainers, cloud vendors, and security standards evolve faster tha
 <h3 id="why-4--why-target-q1-2026"><a href="https://daily-devops.net/posts/timing-is-the-new-technical-debt/#why-4--why-target-q1-2026" title="Why 4 – Why target Q1 2026?"><strong>Why 4 – Why target Q1 2026?</strong></a></h3>
 <p>Because that&rsquo;s the moment when stability and ROI intersect.
 By the first quarter after general availability, Microsoft&rsquo;s initial cumulative updates are in place, partner libraries are aligned, and build tooling has settled.
-A Q1 2026 migration integrates naturally into fiscal planning, avoids year-end freezes, and delivers the full three-year LTS runway through late 2028.</p>
+A Q1 2026 migration integrates naturally into fiscal planning, avoids year-end freezes, and delivers more than two and a half years of LTS support, through late 2028.</p>
 
 
 
 
 <h3 id="why-5--why-is-timing-an-economic-decision"><a href="https://daily-devops.net/posts/timing-is-the-new-technical-debt/#why-5--why-is-timing-an-economic-decision" title="Why 5 – Why is timing an economic decision?"><strong>Why 5 – Why is timing an economic decision?</strong></a></h3>
 <p>Because time now governs cost curves.
-Cloud workloads consume more compute under older runtimes—Microsoft&rsquo;s own benchmarks show .NET 8 consuming 18-22% less memory than .NET 6 in containerised scenarios. Governance teams spend more cycles validating outdated dependencies; developers lose time adapting tooling instead of delivering value. Every delay drains budget and morale alike.</p>
+Cloud workloads consume more compute under older runtimes. Governance teams spend more cycles validating outdated dependencies; developers lose time adapting tooling instead of delivering value. Every delay drains budget and morale alike.</p>
 <p>But here&rsquo;s the uncomfortable truth Microsoft won&rsquo;t emphasise: the accelerated cadence benefits <em>their</em> cloud economics more directly than yours. Faster obsolescence drives Azure consumption of newer, optimised runtimes. Is that wrong? Not necessarily—but let&rsquo;s not pretend the three-year LTS cycle was designed purely for developer convenience.</p>
 
 
@@ -3230,7 +3229,7 @@ A successful .NET 10 transition sequences work around three axes:</p>
 <h2 id="timing-as-a-financial-lever"><a href="https://daily-devops.net/posts/timing-is-the-new-technical-debt/#timing-as-a-financial-lever" title="Timing as a Financial Lever">Timing as a Financial Lever</a></h2>
 <p>The <strong>three-year LTS horizon</strong> turns migration into a budget decision with measurable ROI.
 Move in Q1 2026 and enjoy full vendor support until late 2028.
-Move a year later and your amortisation window shortens to two years—an immediate 33 % reduction in return potential.</p>
+Move a year later and your amortisation window shortens from about 33 to about 21 months, an immediate reduction of roughly 36 % in return potential.</p>
 <p>Early .NET 10 preview benchmarks show promising efficiency gains: memory allocations down 15-20% in high-throughput APIs, container startup times improved by roughly 12%, and GC pause times reduced in server workloads. These aren&rsquo;t marketing numbers—they&rsquo;re patterns emerging from pre-release testing. Whether they hold in production across all workload types remains to be seen, but the direction is clear.</p>
 <p>Across container clusters and cloud-native deployments, these savings compound quickly.
 When timing and governance align, migration cost is recovered long before the next LTS arrives.</p>
@@ -3240,7 +3239,7 @@ When timing and governance align, migration cost is recovered long before the ne
 
 <h2 id="the-economics-of-confidence"><a href="https://daily-devops.net/posts/timing-is-the-new-technical-debt/#the-economics-of-confidence" title="The Economics of Confidence">The Economics of Confidence</a></h2>
 <p>Organisations that manage timing as a discipline rather than a reaction consistently outperform peers in both cost control and security posture.
-Those that plan their migration now, test preview builds through late 2025, and execute in Q1 2026 achieve three enduring advantages:</p>
+Those that plan their migration now, test the released version through late 2025, and execute in Q1 2026 achieve three enduring advantages:</p>
 <ul>
 <li><strong>Predictable stability</strong> through 2028 under full vendor support.</li>
 <li><strong>Unified dependency and security governance</strong>, supported by transparent communication with external maintainers.</li>
@@ -3256,7 +3255,7 @@ Those that plan their migration now, test preview builds through late 2025, and 
 Where upgrades once felt optional, they have become part of responsible cost management.
 Migrating to <strong>.NET 10</strong> is not a shortcut to perfection—it&rsquo;s an entry ticket to a healthier, more predictable ecosystem.</p>
 <p>Targeting completion in <strong>Q1 2026</strong> is not about speed; it&rsquo;s about synchrony.
-Those who plan early, communicate clearly with dependency owners, and support the open-source projects they rely on will enjoy a three-year runway of stability and efficiency.
+Those who plan early, communicate clearly with dependency owners, and support the open-source projects they rely on will enjoy a runway of stability and efficiency into late 2028.
 Those who delay will discover that in software, as in finance, <strong>interest compounds fastest on silence and inaction</strong>.</p>
 <p>I&rsquo;ve watched too many teams postpone migrations <em>just one more quarter</em>—only to find themselves two versions behind, scrambling during a security incident, with vendors no longer prioritising their framework version. That scramble is expensive, stressful, and entirely avoidable.</p>
 <p>In this new era, the biggest risk isn&rsquo;t outdated code—it&rsquo;s unspoken dependencies and unplanned timing.</p>
@@ -3267,7 +3266,7 @@ Those who delay will discover that in software, as in finance, <strong>interest 
     <link href="https://daily-devops.net/posts/compositeformat-performance-boost/" rel="alternate" type="text/html"/>
     <id>https://daily-devops.net/posts/compositeformat-performance-boost/</id>
     <published>2025-10-23T17:00:00+02:00</published>
-    <updated>2026-08-03T17:24:50+02:00</updated>
+    <updated>2026-12-30T00:17:22+01:00</updated>
     <summary>Parse once, format a thousand times. CompositeFormat eliminates redundant parsing overhead and makes your .NET apps faster with one simple change.</summary>
     <author>
       <name>Martin Stühmer</name><email>martin@daily-devops.net</email>
@@ -3279,7 +3278,7 @@ Those who delay will discover that in software, as in finance, <strong>interest 
     <category term="bestpractices" label="Best Practices"/>
     <category term="hidden-gems" label="Hidden Gems"/>
     <category term="softwareengineering" label="Software Engineering"/>
-    <content type="html"><![CDATA[<p>String formatting is everywhere in .NET applications: logging, debugging, user messages, dynamic content. Methods like <a href="https://learn.microsoft.com/en-us/dotnet/api/system.string.format" target="_blank" rel="noopener external noreferrer"><code>string.Format</code></a> and interpolated strings are convenient, but they have a cost: <strong>parsing overhead</strong>.</p>
+    <content type="html"><![CDATA[<p>String formatting is everywhere in .NET applications: logging, debugging, user messages, dynamic content. Methods like <a href="https://learn.microsoft.com/en-us/dotnet/api/system.string.format" target="_blank" rel="noopener external noreferrer"><code>string.Format</code></a> are convenient, but they have a cost: <strong>parsing overhead</strong>. (Interpolated strings assigned to <code>string</code> avoid it: since C# 10 on .NET 6+ the compiler parses them at build time.)</p>
 <p>Every time you call <code>string.Format()</code>, the runtime parses that format string to understand its structure, find placeholders, and figure out how to substitute values. When you use the same format string repeatedly (loops, logging, request handling), this parsing is pure waste. You&rsquo;re doing the same work over and over.</p>
 <p>Enter <a href="https://learn.microsoft.com/en-us/dotnet/api/system.text.compositeformat" target="_blank" rel="noopener external noreferrer"><code>CompositeFormat</code></a>, introduced in .NET 8. Parse a format string (<strong>see</strong>: <a href="https://learn.microsoft.com/en-us/dotnet/standard/base-types/composite-formatting" target="_blank" rel="noopener external noreferrer">Composite formatting</a>) <strong>once</strong>, reuse it many times. No more repeated parsing, better performance. Simple concept, real impact.</p>
 
@@ -3325,7 +3324,7 @@ Those who delay will discover that in software, as in finance, <strong>interest 
 <h2 id="performance-benchmarks-real-world-impact"><a href="https://daily-devops.net/posts/compositeformat-performance-boost/#performance-benchmarks-real-world-impact" title="Performance Benchmarks: Real-World Impact">Performance Benchmarks: Real-World Impact</a></h2>
 <p>Benchmarks from the .NET runtime team show 15-30% reduction in execution time for repeated formatting operations, fewer allocations, less GC pressure, higher throughput in logging-heavy workloads.</p>
 <p>These gains matter in high-frequency scenarios: logging frameworks processing thousands of messages per second, request handlers, batch processing, telemetry systems.</p>
-<p>Take a web API handling 50,000 requests per minute. Reduce formatting overhead by 20%, and you might handle 10,000 more requests on the same hardware. Lower CPU usage, lower latency. That&rsquo;s real money saved.</p>
+<p>Take a web API handling 50,000 requests per minute. Reduce formatting overhead by 20%, and the gain is 20% of whatever share of CPU time formatting takes: noticeable if formatting dominates, small otherwise. Lower CPU usage, lower latency. That&rsquo;s real money saved.</p>
 
 
 
@@ -3399,9 +3398,9 @@ Those who delay will discover that in software, as in finance, <strong>interest 
 
 
 <h2 id="evolution-across-net-versions"><a href="https://daily-devops.net/posts/compositeformat-performance-boost/#evolution-across-net-versions" title="Evolution Across .NET Versions">Evolution Across .NET Versions</a></h2>
-<p><code>CompositeFormat</code> landed in .NET 8. Each release since has made it better.</p>
-<p><strong>.NET 9</strong> optimized internals. Same API, faster formatting engine. Fewer allocations, especially with many placeholders. Less GC pressure.</p>
-<p><strong>.NET 10</strong> improved JIT compiler understanding. More aggressive inlining for repeated formatting. Better interop with <code>Span&lt;char&gt;</code> and <code>Memory&lt;char&gt;</code> for allocation-free scenarios.</p>
+<p><code>CompositeFormat</code> landed in .NET 8. The API has stayed almost the same since.</p>
+<p><strong>.NET 9</strong> changed the span overload to <code>params ReadOnlySpan&lt;object?&gt;</code>. With C# 13, calls with more than three arguments no longer allocate an array. The formatting code itself is unchanged.</p>
+<p><strong>.NET 10</strong> left <code>CompositeFormat</code> unchanged; any gain comes from general JIT improvements. Allocation-free formatting into a <code>Span&lt;char&gt;</code> via <code>TryWrite</code> has been available since .NET 8.</p>
 <p>Upgrading from .NET 6 or 7 to .NET 8+ gets you <code>CompositeFormat</code> plus a faster runtime overall.</p>
 
 
@@ -3421,7 +3420,7 @@ Those who delay will discover that in software, as in finance, <strong>interest 
     <link href="https://daily-devops.net/posts/searchvalues-saved-us-from-scaling-hell/" rel="alternate" type="text/html"/>
     <id>https://daily-devops.net/posts/searchvalues-saved-us-from-scaling-hell/</id>
     <published>2025-10-20T17:30:00+01:00</published>
-    <updated>2026-05-26T10:22:03+02:00</updated>
+    <updated>2026-12-30T00:17:22+01:00</updated>
     <summary>How SearchValues in .NET 8-10 delivered 5x faster string operations, reduced infrastructure costs, and evolved with multi-substring optimization.</summary>
     <author>
       <name>Martin Stühmer</name><email>martin@daily-devops.net</email>
@@ -3561,7 +3560,7 @@ Those who delay will discover that in software, as in finance, <strong>interest 
 </span></span><span class="line"><span class="cl">        
 </span></span><span class="line"><span class="cl">        <span class="k">if</span> <span class="p">(</span><span class="n">markerIndex</span> <span class="p">==</span> <span class="p">-</span><span class="m">1</span><span class="p">)</span> <span class="k">return</span> <span class="n">log</span><span class="p">;</span>
 </span></span><span class="line"><span class="cl">
-</span></span><span class="line"><span class="cl">        <span class="c1">// Redact the next 20 characters after sensitive markers</span>
+</span></span><span class="line"><span class="cl">        <span class="c1">// Redact everything after the first sensitive marker (the rest of the entry is dropped)</span>
 </span></span><span class="line"><span class="cl">        <span class="kt">var</span> <span class="n">result</span> <span class="p">=</span> <span class="k">new</span> <span class="n">StringBuilder</span><span class="p">(</span><span class="n">log</span><span class="p">.</span><span class="n">Length</span><span class="p">);</span>
 </span></span><span class="line"><span class="cl">        <span class="n">result</span><span class="p">.</span><span class="n">Append</span><span class="p">(</span><span class="n">span</span><span class="p">.</span><span class="n">Slice</span><span class="p">(</span><span class="m">0</span><span class="p">,</span> <span class="n">markerIndex</span> <span class="p">+</span> <span class="m">1</span><span class="p">));</span>
 </span></span><span class="line"><span class="cl">        <span class="n">result</span><span class="p">.</span><span class="n">Append</span><span class="p">(</span><span class="s">&#34;[REDACTED]&#34;</span><span class="p">);</span>
@@ -3577,7 +3576,7 @@ Those who delay will discover that in software, as in finance, <strong>interest 
 
 
 <h2 id="what-you-need-to-know"><a href="https://daily-devops.net/posts/searchvalues-saved-us-from-scaling-hell/#what-you-need-to-know" title="What You Need to Know">What You Need to Know</a></h2>
-<p>Microsoft&rsquo;s <a href="https://learn.microsoft.com/en-us/dotnet/fundamentals/code-analysis/quality-rules/ca1870" target="_blank" rel="noopener external noreferrer">CA1870 analyzer</a> throws warnings when it detects string searching that could use <a href="https://learn.microsoft.com/en-us/dotnet/api/system.buffers.searchvalues-1" target="_blank" rel="noopener external noreferrer"><code>SearchValues&lt;T&gt;</code></a>. The warning appears on code like <code>text.IndexOfAny(new[] { ',', ';', '|' })</code> and suggests converting to <code>SearchValues&lt;T&gt;</code>. The fix is straightforward: create a static readonly <code>SearchValues&lt;char&gt; Delimiters = SearchValues.Create([',', ';', '|'])</code> and use <code>text.AsSpan().IndexOfAny(Delimiters)</code>. The analyzer is helpful once you know when to act on it.</p>
+<p>Microsoft&rsquo;s <a href="https://learn.microsoft.com/en-us/dotnet/fundamentals/code-analysis/quality-rules/ca1870" target="_blank" rel="noopener external noreferrer">CA1870 analyzer</a> reports a suggestion by default when it detects string searching that could use <a href="https://learn.microsoft.com/en-us/dotnet/api/system.buffers.searchvalues-1" target="_blank" rel="noopener external noreferrer"><code>SearchValues&lt;T&gt;</code></a>. The suggestion appears on code like <code>text.IndexOfAny(new[] { ',', ';', '|' })</code> and suggests converting to <code>SearchValues&lt;T&gt;</code>. The fix is straightforward: create a static readonly <code>SearchValues&lt;char&gt; Delimiters = SearchValues.Create([',', ';', '|'])</code> and use <code>text.AsSpan().IndexOfAny(Delimiters)</code>. The analyzer is helpful once you know when to act on it.</p>
 <p>The most critical mistake is creating instances in loops or hot paths. <code>SearchValues&lt;T&gt;</code> is powerful but easy to misuse. The analysis work happens at creation time, which is expensive. The lookup cost is cheap. This means you need to store instances as static readonly fields. Pay the creation cost once at startup, then benefit from fast lookups across millions of operations. Creating <code>SearchValues&lt;T&gt;</code> repeatedly destroys the performance advantage you&rsquo;re trying to gain.</p>
 <p>Premature optimization is still evil, but there&rsquo;s a clear pattern where <code>SearchValues&lt;T&gt;</code> delivers real value. The sweet spot is searching for <strong>3+ different characters</strong> or values in code that executes <strong>hundreds to millions of times</strong>, specifically in hot paths, per-request logic, or tight loops. Variable-length input where you can&rsquo;t predict string size amplifies the benefits. Modern CPUs with SIMD support (most hardware from the last 5-7 years) show the biggest gains, often 5-10x faster. For searching 1-2 characters, just use <code>IndexOf</code> directly. It&rsquo;s simpler and performs similarly. Skip <code>SearchValues&lt;T&gt;</code> for code that runs once at startup, error handling paths that rarely execute, tiny fixed-length strings, or when you&rsquo;re already bottlenecked on I/O operations. The overhead isn&rsquo;t worth it for infrequent operations.</p>
 <p>The real test is production, not benchmarks. I&rsquo;ve seen 2x to 10x improvements depending on workload, but your results will vary based on several factors. Character set size matters, where larger sets (10+ characters) benefit more from vectorization than small sets (2-3 characters). String length amplifies the speedup since more characters are processed. Search frequency compounds the benefits over time. CPU architecture plays a role too, with modern SIMD-capable processors showing 5-10x gains while older CPUs show 2-3x improvements. Don&rsquo;t trust microbenchmarks that optimize for cache locality and predictable branching that production never has. Run load tests with production-like data. Measure wall-clock time and monitor allocations, not just throughput.</p>
@@ -3600,8 +3599,8 @@ Those who delay will discover that in software, as in finance, <strong>interest 
     <link href="https://daily-devops.net/posts/constant-expected-attribute/" rel="alternate" type="text/html"/>
     <id>https://daily-devops.net/posts/constant-expected-attribute/</id>
     <published>2025-10-14T14:30:00+02:00</published>
-    <updated>2026-08-03T17:24:50+02:00</updated>
-    <summary>How ConstantExpectedAttribute in .NET 7+ enables compile-time optimizations, better IDE support, and improved performance via constant signaling.</summary>
+    <updated>2026-12-30T00:17:22+01:00</updated>
+    <summary>How ConstantExpectedAttribute in .NET 7+ flags non-constant arguments at compile time via CA1857, what Min and Max do, and why the JIT ignores it.</summary>
     <author>
       <name>Martin Stühmer</name><email>martin@daily-devops.net</email>
       <uri>https://daily-devops.net/authors/martin/</uri>
@@ -3612,27 +3611,30 @@ Those who delay will discover that in software, as in finance, <strong>interest 
     <category term="dotnet" label=".NET"/>
     <category term="softwareengineering" label="Software Engineering"/>
     <content type="html"><![CDATA[<p>In the pursuit of high-performance .NET applications, every optimization counts.
-With .NET 7, Microsoft introduced the <a href="https://learn.microsoft.com/en-us/dotnet/api/system.diagnostics.codeanalysis.constantexpectedattribute" target="_blank" rel="noopener external noreferrer"><code>ConstantExpectedAttribute</code></a>, a seemingly simple addition that unlocks significant compiler-level optimizations and improves developer experience.
-This attribute signals to the compiler and analyzers that a parameter is expected to be a constant value, enabling aggressive optimizations and better tooling support.</p>
+With .NET 7, Microsoft introduced the <a href="https://learn.microsoft.com/en-us/dotnet/api/system.diagnostics.codeanalysis.constantexpectedattribute" target="_blank" rel="noopener external noreferrer"><code>ConstantExpectedAttribute</code></a>, a seemingly simple addition that improves developer experience.
+This attribute signals to analyzers that a parameter is expected to be a constant value, enabling better tooling support.</p>
+<blockquote>
+<p><strong>Important:</strong> The attribute does not change generated code. The JIT folds constants whenever a method with a constant argument is inlined, with or without the attribute. What the attribute adds is analyzer rule <a href="https://learn.microsoft.com/en-us/dotnet/fundamentals/code-analysis/quality-rules/ca1857" target="_blank" rel="noopener external noreferrer">CA1857</a>, which warns when an argument is not constant. Read the performance sections below as effects of constant arguments, not of the attribute.</p>
+</blockquote>
 <p>But what makes this attribute truly valuable? Let&rsquo;s explore its benefits and practical applications.</p>
 
 
 
 
 <h2 id="what-is-constantexpectedattribute"><a href="https://daily-devops.net/posts/constant-expected-attribute/#what-is-constantexpectedattribute" title="What is ConstantExpectedAttribute?">What is ConstantExpectedAttribute?</a></h2>
-<p>The <code>ConstantExpectedAttribute</code> is defined in the <code>System.Diagnostics.CodeAnalysis</code> namespace and is applied to method parameters to indicate that the compiler should expect a constant value at the call site. When applied, it serves two primary purposes: it acts as a compiler optimization signal that informs the JIT compiler that it can safely perform constant folding and other optimizations, and it provides developer guidance by supplying IDE analyzers with information to warn when non-constant values are passed.</p>
+<p>The <code>ConstantExpectedAttribute</code> is defined in the <code>System.Diagnostics.CodeAnalysis</code> namespace and is applied to method parameters to indicate that a constant value is expected at the call site. It provides developer guidance by supplying analyzers with the information to warn when non-constant or out-of-range values are passed. It is not an optimization signal for the JIT compiler.</p>
 <div class="highlight"><pre tabindex="0" class="chroma"><code class="language-csharp" data-lang="csharp"><span class="line"><span class="cl"><span class="kd">public</span> <span class="k">void</span> <span class="n">ConfigureLogging</span><span class="p">(</span>
 </span></span><span class="line"><span class="cl"><span class="na">    [ConstantExpected]</span> <span class="n">LogLevel</span> <span class="n">level</span><span class="p">)</span>
 </span></span><span class="line"><span class="cl"><span class="p">{</span>
 </span></span><span class="line"><span class="cl">    <span class="c1">// Implementation</span>
 </span></span><span class="line"><span class="cl"><span class="p">}</span>
-</span></span></code></pre></div><p>This simple annotation enables the compiler to make intelligent decisions about code generation, potentially eliminating branches, inlining code, or pre-computing values at compile time.</p>
+</span></span></code></pre></div><p>This simple annotation enables the analyzer to flag calls that would prevent the JIT from eliminating branches or pre-computing values after inlining.</p>
 
 
 
 
 <h2 id="the-performance-benefits"><a href="https://daily-devops.net/posts/constant-expected-attribute/#the-performance-benefits" title="The Performance Benefits">The Performance Benefits</a></h2>
-<p>Understanding the theoretical benefits of <code>ConstantExpectedAttribute</code> is one thing, but seeing its practical impact on code optimization reveals its true power. The attribute enables several sophisticated compiler optimizations that directly translate to faster execution times and more efficient resource utilization.</p>
+<p>The performance benefits come from passing constants to inlined methods. The attribute itself contributes only the warning that keeps callers from accidentally passing something else.</p>
 
 
 
@@ -3662,7 +3664,7 @@ This attribute signals to the compiler and analyzers that a parameter is expecte
 </span></span><span class="line"><span class="cl">
 </span></span><span class="line"><span class="cl"><span class="c1">// Usage with constant</span>
 </span></span><span class="line"><span class="cl"><span class="n">logger</span><span class="p">.</span><span class="n">Log</span><span class="p">(</span><span class="n">LogLevel</span><span class="p">.</span><span class="n">Info</span><span class="p">,</span> <span class="s">&#34;Processing started&#34;</span><span class="p">);</span>
-</span></span></code></pre></div><p>Without the attribute, the compiler must generate code that evaluates all three conditional branches at runtime. With <code>ConstantExpectedAttribute</code>, when the compiler sees a constant value like <code>LogLevel.Info</code>, it eliminates dead branches by removing the Debug and Error checks entirely, inlines the <code>WriteInfo</code> method call directly, and generates smaller, more cache-friendly machine code.</p>
+</span></span></code></pre></div><p>If the JIT inlines <code>Log</code> and sees a constant value like <code>LogLevel.Info</code>, it eliminates dead branches by removing the Debug and Error checks entirely and generates smaller, more cache-friendly machine code. This happens with or without <code>ConstantExpectedAttribute</code>. If <code>Log</code> is not inlined, all three branches are evaluated at runtime, again regardless of the attribute.</p>
 
 
 
@@ -3713,10 +3715,10 @@ This attribute signals to the compiler and analyzers that a parameter is expecte
 <div class="highlight"><pre tabindex="0" class="chroma"><code class="language-csharp" data-lang="csharp"><span class="line"><span class="cl"><span class="kd">public</span> <span class="k">void</span> <span class="n">SetThreadPoolSize</span><span class="p">(</span>
 </span></span><span class="line"><span class="cl"><span class="na">    [ConstantExpected(Min = 1, Max = 64)]</span> <span class="kt">int</span> <span class="n">threadCount</span><span class="p">)</span>
 </span></span><span class="line"><span class="cl"><span class="p">{</span>
-</span></span><span class="line"><span class="cl">    <span class="c1">// Compiler knows threadCount is between 1 and 64</span>
-</span></span><span class="line"><span class="cl">    <span class="c1">// Can optimize bounds checking and array allocations</span>
+</span></span><span class="line"><span class="cl">    <span class="c1">// CA1857 warns if a constant outside 1 to 64 is passed</span>
+</span></span><span class="line"><span class="cl">    <span class="c1">// No runtime check: validate threadCount here if it matters</span>
 </span></span><span class="line"><span class="cl"><span class="p">}</span>
-</span></span></code></pre></div><p>Range constraints enable additional optimizations such as bounds check elimination, loop unrolling, and stack allocation. When the compiler knows a value is within a specific range, it can eliminate defensive bounds checks and make intelligent decisions about memory allocation strategies. For example, if the thread count is guaranteed to be between 1 and 64, the compiler can allocate a fixed-size array on the stack rather than the heap.</p>
+</span></span></code></pre></div><p>Range constraints do not enable additional optimizations. The JIT ignores <code>Min</code> and <code>Max</code>, and nothing enforces them at runtime. Their only effect is that CA1857 reports constants outside the range at compile time. Keep explicit argument checks for values that must stay within bounds, especially before a <code>stackalloc</code>.</p>
 
 
 
@@ -3766,21 +3768,20 @@ This attribute signals to the compiler and analyzers that a parameter is expecte
 </span></span><span class="line"><span class="cl">        <span class="n">WriteToSink</span><span class="p">(</span><span class="n">level</span><span class="p">,</span> <span class="n">message</span><span class="p">);</span>
 </span></span><span class="line"><span class="cl">    <span class="p">}</span>
 </span></span><span class="line"><span class="cl"><span class="p">}</span>
-</span></span></code></pre></div><p>In real-world benchmarks, using <code>ConstantExpectedAttribute</code> with constant log levels resulted in a 15 to 20 percent reduction in CPU time. Measurements from a production API gateway processing over 10 million requests per hour showed measurably reduced CPU utilization, translating to cost savings and improved latency. The code size of hot logging paths decreased by approximately 30 percent, contributing to improved cache efficiency.</p>
+</span></span></code></pre></div><p>Both versions compile to identical machine code, so the attribute alone does not reduce CPU time or code size. Gains in such a logging path come from constant arguments combined with inlining. The &ldquo;after&rdquo; version adds a CA1857 warning for callers that pass a non-constant level.</p>
 
 
 
 
 <h2 id="integration-with-source-generators"><a href="https://daily-devops.net/posts/constant-expected-attribute/#integration-with-source-generators" title="Integration with Source Generators">Integration with Source Generators</a></h2>
-<p>Source generators pair well with <code>ConstantExpectedAttribute</code>, enabling compile-time code generation that leverages constant values:</p>
+<p>The logging source generator already works with constants, without <code>ConstantExpectedAttribute</code>:</p>
 <div class="highlight"><pre tabindex="0" class="chroma"><code class="language-csharp" data-lang="csharp"><span class="line"><span class="cl"><span class="na">[LoggerMessage(
 </span></span></span><span class="line"><span class="cl"><span class="na">    EventId = 1, 
 </span></span></span><span class="line"><span class="cl"><span class="na">    Level = LogLevel.Information,
 </span></span></span><span class="line"><span class="cl"><span class="na">    Message = &#34;Processing request {RequestId}&#34;)]</span>
 </span></span><span class="line"><span class="cl"><span class="kd">partial</span> <span class="k">void</span> <span class="n">LogProcessing</span><span class="p">(</span>
-</span></span><span class="line"><span class="cl"><span class="na">    [ConstantExpected]</span> <span class="kt">int</span> <span class="n">eventId</span><span class="p">,</span> 
 </span></span><span class="line"><span class="cl">    <span class="kt">string</span> <span class="n">requestId</span><span class="p">);</span>
-</span></span></code></pre></div><p>When source generators encounter methods with <code>ConstantExpectedAttribute</code>, they can generate specialized implementations optimized for constant-value scenarios. For example, a logging generator might emit code that directly maps event IDs to log messages without dictionary lookups, creating a two-stage optimization where the generator produces optimized code at compile time, and the JIT compiler further optimizes based on constant hints.</p>
+</span></span></code></pre></div><p>The logging generator does not evaluate <code>ConstantExpectedAttribute</code>. Event ID, level, and message template are constants because they are arguments of the <code>[LoggerMessage]</code> attribute, and the generator emits specialized code from those values. No additional annotation is needed.</p>
 
 
 
@@ -3792,13 +3793,13 @@ This attribute signals to the compiler and analyzers that a parameter is expecte
 
 
 <h3 id="net-8-foundation-and-stability"><a href="https://daily-devops.net/posts/constant-expected-attribute/#net-8-foundation-and-stability" title=".NET 8: Foundation and Stability">.NET 8: Foundation and Stability</a></h3>
-<p>In .NET 8 (November 2023), <code>ConstantExpectedAttribute</code> remained stable while the overall compiler optimization pipeline improved. Enhanced Profile-Guided Optimization (PGO) and JIT compilation techniques meant the compiler could better use constant hints. The .NET 8 runtime&rsquo;s improved method inlining and loop optimization worked synergistically with <code>ConstantExpectedAttribute</code> to deliver better performance where constant parameters were prevalent.</p>
+<p>In .NET 8 (November 2023), <code>ConstantExpectedAttribute</code> remained stable while the overall compiler optimization pipeline improved. The .NET 8 SDK added the analyzers that evaluate it: CA1856 for incorrect usage of the attribute and CA1857 for non-constant or out-of-range arguments. Enhanced Profile-Guided Optimization (PGO) and improved inlining help calls with constant arguments, independent of the attribute.</p>
 
 
 
 
 <h3 id="net-9-enhanced-attribute-ecosystem"><a href="https://daily-devops.net/posts/constant-expected-attribute/#net-9-enhanced-attribute-ecosystem" title=".NET 9: Enhanced Attribute Ecosystem">.NET 9: Enhanced Attribute Ecosystem</a></h3>
-<p>.NET 9 (November 2024) introduced complementary attributes like <code>FeatureSwitchDefinitionAttribute</code> and <code>FeatureGuardAttribute</code> that expanded the attribute-based optimization paradigm. These attributes work similarly by treating properties as constants during compilation, enabling dead code elimination. Runtime improvements, including enhanced <code>UnsafeAccessorAttribute</code> support and DATAS garbage collection optimizations, created an environment where constant-aware code performed even better.</p>
+<p>.NET 9 (November 2024) introduced complementary attributes like <code>FeatureSwitchDefinitionAttribute</code> and <code>FeatureGuardAttribute</code> that expanded the attribute-based optimization paradigm. Unlike <code>ConstantExpectedAttribute</code>, these attributes do affect the output: the trimmer and Native AOT compiler treat the annotated feature switch as a constant and remove dead code. Runtime improvements, including enhanced <code>UnsafeAccessorAttribute</code> support and DATAS garbage collection optimizations, created an environment where constant-aware code performed even better.</p>
 
 
 
@@ -3810,14 +3811,14 @@ This attribute signals to the compiler and analyzers that a parameter is expecte
 
 
 <h3 id="practical-implications"><a href="https://daily-devops.net/posts/constant-expected-attribute/#practical-implications" title="Practical Implications">Practical Implications</a></h3>
-<p>The stability of <code>ConstantExpectedAttribute</code> across .NET 7 through 10 demonstrates forward-thinking design. While the attribute&rsquo;s API surface remains constant, its effectiveness grows with each release as the compiler and runtime become more sophisticated. Code written for .NET 7 with this attribute runs faster on .NET 8, even faster on .NET 9, and faster still on .NET 10, without source code changes.</p>
+<p>The stability of <code>ConstantExpectedAttribute</code> across .NET 7 through 10 demonstrates forward-thinking design. While the attribute&rsquo;s API surface remains constant, the runtime around it keeps improving. Code that passes constants to inlined methods benefits from those JIT improvements without source code changes, whether or not it carries the attribute.</p>
 
 
 
 
 <h2 id="the-bigger-picture-compiler-developer-collaboration"><a href="https://daily-devops.net/posts/constant-expected-attribute/#the-bigger-picture-compiler-developer-collaboration" title="The Bigger Picture: Compiler-Developer Collaboration">The Bigger Picture: Compiler-Developer Collaboration</a></h2>
 <p><code>ConstantExpectedAttribute</code> represents a broader trend in .NET development: closer collaboration between developer intent and compiler optimization. Similar attributes like <code>[StringSyntax]</code>, <code>[RequiresUnreferencedCode]</code>, and <code>[DynamicallyAccessedMembers]</code> bridge the gap between human understanding and machine optimization.</p>
-<p>This approach enables progressive enhancement where code works without the attribute but performs better with it, has zero runtime cost since it exists only at compile time, and makes intent explicit through self-documenting API contracts. Modern .NET allows developers to express intent through attributes while the compiler handles complex optimization work, democratizing performance optimization for developers without deep compiler knowledge.</p>
+<p>This approach has zero runtime cost since it only informs tooling, and makes intent explicit through self-documenting API contracts. Code runs exactly the same with or without the attribute. Modern .NET allows developers to express intent through attributes while the compiler handles complex optimization work, democratizing performance optimization for developers without deep compiler knowledge.</p>
 
 
 
@@ -3830,15 +3831,15 @@ This attribute signals to the compiler and analyzers that a parameter is expecte
 
 
 <h2 id="key-takeaways"><a href="https://daily-devops.net/posts/constant-expected-attribute/#key-takeaways" title="Key Takeaways">Key Takeaways</a></h2>
-<p><code>ConstantExpectedAttribute</code> demonstrates how modern .NET bridges the gap between developer intent and compiler optimization. On the performance front, it enables constant folding, dead code elimination, and register optimization, delivering measurable gains of 15-20% in hot paths where methods are called millions of times. From a developer experience perspective, the attribute provides compile-time warnings and self-documenting APIs that make performance expectations explicit, catching potential issues during development rather than production. Throughout its evolution, the attribute has remained stable across .NET versions while automatically benefiting from each release&rsquo;s improved optimization infrastructure—code written for .NET 7 runs faster on .NET 10 without modifications. For practical adoption, teams should start small with logging and configuration methods, measure results using benchmarks, and expand based on proven value rather than comprehensive coverage.</p>
+<p><code>ConstantExpectedAttribute</code> demonstrates how modern .NET bridges the gap between developer intent and compiler optimization. On the performance front, it changes nothing by itself: constant folding and dead code elimination come from inlining calls with constant arguments, and the attribute only warns when callers pass something else. From a developer experience perspective, the attribute provides compile-time warnings and self-documenting APIs that make performance expectations explicit, catching potential issues during development rather than production. Throughout its evolution, the attribute has remained stable across .NET versions without any effect on the generated code. For practical adoption, teams should start small with logging and configuration methods, measure results using benchmarks, and expand based on proven value rather than comprehensive coverage.</p>
 
 
 
 
 <h2 id="final-thoughts"><a href="https://daily-devops.net/posts/constant-expected-attribute/#final-thoughts" title="Final Thoughts">Final Thoughts</a></h2>
-<p><code>ConstantExpectedAttribute</code> exemplifies modern .NET&rsquo;s philosophy: provide powerful, optional tools that progressively enhance code quality without breaking changes. It&rsquo;s not syntactic sugar—it&rsquo;s a performance optimization tool that makes developer intent machine-readable.</p>
-<p>As compilers become more sophisticated, we can focus more on solving business problems and less on manual optimization. <code>ConstantExpectedAttribute</code> represents a future where performance and productivity complement rather than compete. By adopting it thoughtfully in performance-critical code, you invest in applications that not only run faster today but will continue to improve automatically as the .NET platform evolves.</p>
-<p>In the end, the best optimizations are those that align with natural code patterns. When constant values are the norm and performance matters, <code>ConstantExpectedAttribute</code> transforms compiler awareness into measurable gains—effortlessly.</p>
+<p><code>ConstantExpectedAttribute</code> exemplifies modern .NET&rsquo;s philosophy: provide powerful, optional tools that progressively enhance code quality without breaking changes. It&rsquo;s not a performance optimization by itself. It makes developer intent machine-readable for analyzers.</p>
+<p>As compilers become more sophisticated, we can focus more on solving business problems and less on manual optimization. <code>ConstantExpectedAttribute</code> represents a future where performance and productivity complement rather than compete. By adopting it thoughtfully in performance-critical code, you make sure callers keep passing the constants that the JIT can optimize.</p>
+<p>In the end, the best optimizations are those that align with natural code patterns. When constant values are the norm and performance matters, <code>ConstantExpectedAttribute</code> helps callers stick to them.</p>
 ]]></content>
   </entry>
   <entry>
@@ -3847,7 +3848,7 @@ This attribute signals to the compiler and analyzers that a parameter is expecte
     <link href="https://daily-devops.net/posts/tunit-a-pragmatic-evaluation-for-dotnet-teams/" rel="alternate" type="text/html"/>
     <id>https://daily-devops.net/posts/tunit-a-pragmatic-evaluation-for-dotnet-teams/</id>
     <published>2025-10-09T11:30:00+02:00</published>
-    <updated>2026-06-11T17:00:40+02:00</updated>
+    <updated>2026-12-30T00:17:22+01:00</updated>
     <summary>A pragmatic TUnit evaluation for .NET teams - comparing performance, maintainability, and ecosystem readiness against MSTest, xUnit, and NUnit frameworks.</summary>
     <author>
       <name>Martin Stühmer</name><email>martin@daily-devops.net</email>
@@ -3896,24 +3897,24 @@ The syntax closely mirrors that of xUnit, minimizing friction while adding small
 </span></span><span class="line"><span class="cl"><span class="kd">public</span> <span class="k">class</span> <span class="nc">ArithmeticTests</span>
 </span></span><span class="line"><span class="cl"><span class="p">{</span>
 </span></span><span class="line"><span class="cl"><span class="na">    [Test]</span>
-</span></span><span class="line"><span class="cl">    <span class="kd">public</span> <span class="k">void</span> <span class="n">Add_ShouldReturnSum</span><span class="p">()</span>
+</span></span><span class="line"><span class="cl">    <span class="kd">public</span> <span class="kd">async</span> <span class="n">Task</span> <span class="n">Add_ShouldReturnSum</span><span class="p">()</span>
 </span></span><span class="line"><span class="cl">    <span class="p">{</span>
-</span></span><span class="line"><span class="cl">        <span class="n">Assert</span><span class="p">.</span><span class="n">That</span><span class="p">(</span><span class="m">2</span> <span class="p">+</span> <span class="m">3</span><span class="p">).</span><span class="n">IsEqualTo</span><span class="p">(</span><span class="m">5</span><span class="p">);</span>
+</span></span><span class="line"><span class="cl">        <span class="k">await</span> <span class="n">Assert</span><span class="p">.</span><span class="n">That</span><span class="p">(</span><span class="m">2</span> <span class="p">+</span> <span class="m">3</span><span class="p">).</span><span class="n">IsEqualTo</span><span class="p">(</span><span class="m">5</span><span class="p">);</span>
 </span></span><span class="line"><span class="cl">    <span class="p">}</span>
 </span></span><span class="line"><span class="cl"><span class="na">
 </span></span></span><span class="line"><span class="cl"><span class="na">    [Test]</span>
 </span></span><span class="line"><span class="cl"><span class="na">    [Arguments(2, 3, 5)]</span>
 </span></span><span class="line"><span class="cl"><span class="na">    [Arguments(10, 20, 30)]</span>
-</span></span><span class="line"><span class="cl">    <span class="kd">public</span> <span class="k">void</span> <span class="n">Parameterized_Add</span><span class="p">(</span><span class="kt">int</span> <span class="n">a</span><span class="p">,</span> <span class="kt">int</span> <span class="n">b</span><span class="p">,</span> <span class="kt">int</span> <span class="n">expected</span><span class="p">)</span>
+</span></span><span class="line"><span class="cl">    <span class="kd">public</span> <span class="kd">async</span> <span class="n">Task</span> <span class="n">Parameterized_Add</span><span class="p">(</span><span class="kt">int</span> <span class="n">a</span><span class="p">,</span> <span class="kt">int</span> <span class="n">b</span><span class="p">,</span> <span class="kt">int</span> <span class="n">expected</span><span class="p">)</span>
 </span></span><span class="line"><span class="cl">    <span class="p">{</span>
-</span></span><span class="line"><span class="cl">        <span class="n">Assert</span><span class="p">.</span><span class="n">That</span><span class="p">(</span><span class="n">a</span> <span class="p">+</span> <span class="n">b</span><span class="p">).</span><span class="n">IsEqualTo</span><span class="p">(</span><span class="n">expected</span><span class="p">);</span>
+</span></span><span class="line"><span class="cl">        <span class="k">await</span> <span class="n">Assert</span><span class="p">.</span><span class="n">That</span><span class="p">(</span><span class="n">a</span> <span class="p">+</span> <span class="n">b</span><span class="p">).</span><span class="n">IsEqualTo</span><span class="p">(</span><span class="n">expected</span><span class="p">);</span>
 </span></span><span class="line"><span class="cl">    <span class="p">}</span>
 </span></span><span class="line"><span class="cl"><span class="na">
 </span></span></span><span class="line"><span class="cl"><span class="na">    [Test]</span>
 </span></span><span class="line"><span class="cl"><span class="na">    [DependsOn(nameof(Add_ShouldReturnSum))]</span>
-</span></span><span class="line"><span class="cl">    <span class="kd">public</span> <span class="k">void</span> <span class="n">DependentTest</span><span class="p">()</span>
+</span></span><span class="line"><span class="cl">    <span class="kd">public</span> <span class="kd">async</span> <span class="n">Task</span> <span class="n">DependentTest</span><span class="p">()</span>
 </span></span><span class="line"><span class="cl">    <span class="p">{</span>
-</span></span><span class="line"><span class="cl">        <span class="n">Assert</span><span class="p">.</span><span class="n">That</span><span class="p">(</span><span class="m">1</span> <span class="p">+</span> <span class="m">1</span><span class="p">).</span><span class="n">IsEqualTo</span><span class="p">(</span><span class="m">2</span><span class="p">);</span>
+</span></span><span class="line"><span class="cl">        <span class="k">await</span> <span class="n">Assert</span><span class="p">.</span><span class="n">That</span><span class="p">(</span><span class="m">1</span> <span class="p">+</span> <span class="m">1</span><span class="p">).</span><span class="n">IsEqualTo</span><span class="p">(</span><span class="m">2</span><span class="p">);</span>
 </span></span><span class="line"><span class="cl">    <span class="p">}</span>
 </span></span><span class="line"><span class="cl"><span class="p">}</span>
 </span></span></code></pre></div><p>Compare that to <strong>MSTest</strong>, <strong>xUnit</strong>, and <strong>NUnit</strong>:</p>
@@ -3994,7 +3995,7 @@ That change has measurable consequences:</p>
 					<td>Reflection</td>
 					<td>~1.6s</td>
 					<td>Limited</td>
-					<td>No</td>
+					<td>Partial</td>
 					<td>Very High</td>
 			</tr>
 			<tr>
@@ -4028,7 +4029,7 @@ That’s not academic — in enterprise CI pipelines, small savings compound fas
 <blockquote>
 <p><strong>Example:</strong></p>
 <p>10,000 builds per week × 15 seconds saved per run → <strong>41 hours saved weekly</strong>.<br/>
-At $50/hour in build infrastructure costs, that’s roughly <strong>$2,000 per month</strong> in real value.</p>
+At $50/hour in build infrastructure costs, that’s roughly <strong>$2,000 per week</strong> in real value.</p>
 <p>This is where TUnit begins to show <strong>economic relevance</strong> — not just theoretical efficiency.</p>
 </blockquote>
 

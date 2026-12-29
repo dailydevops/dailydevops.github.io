@@ -10,7 +10,7 @@
     <description>Recent content in TUnit: Modern .NET Test Framework on Daily DevOps &amp; .NET</description>
     <language>en</language>
     <copyright>© 2026 Daily DevOps &amp; .NET</copyright>
-    <lastBuildDate>Tue, 29 Dec 2026 21:11:08 +0000</lastBuildDate>
+    <lastBuildDate>Tue, 29 Dec 2026 23:24:48 +0000</lastBuildDate>
     <image>
       <url>https://daily-devops.net/images/logo_hu_4860a83d35cb068.png</url>
       <title>TUnit: Modern .NET Test Framework on Daily DevOps &amp; .NET</title>
@@ -29,11 +29,11 @@
       <pubDate>Thu, 11 Jun 2026 17:00:00 +0200</pubDate>
       <dc:creator>Martin Stühmer</dc:creator>
       <description>Most .NET test projects rely on NSubstitute and Castle.DynamicProxy. That foundation is cracking: NativeAOT breaks it, trimming strips it, cold-start costs accumulate. TUnit.Mocks takes a different route: a source generator emits typed mocks at compile time, IService.Mock() (or Mock.Of()) is the entry point, runtime reflection is gone.</description>
-      <content:encoded><![CDATA[<p>Open any .NET test project started in the last two years and the mocking line in the <code>.csproj</code> usually reads <code>NSubstitute</code>. Three years ago, it read <code>Moq</code>. The flip happened fast, and most of the industry has not gone back. What both share, however, is the same architectural foundation: <code>Castle.DynamicProxy</code>, runtime IL (Intermediate Language) emission, expression-tree-driven dispatch. The libraries differ in API ergonomics. They are identical underneath.</p>
+      <content:encoded><![CDATA[<p>Open any .NET test project started in the last two years and the mocking line in the <code>.csproj</code> usually reads <code>NSubstitute</code>. Three years ago, it read <code>Moq</code>. The flip happened fast, and most of the industry has not gone back. What both share, however, is the same architectural foundation: <code>Castle.DynamicProxy</code>, runtime IL (Intermediate Language) emission, proxy-based call interception. The libraries differ in API ergonomics. They are identical underneath.</p>
 <p>That foundation is starting to crack.</p>
 <p>NativeAOT does not allow runtime IL generation. Trimming strips members that Castle later needs. Cold-start benchmarks penalize the first-call reflection cost. And the diagnostics (when a setup matches nothing) surface at the first invocation, deep in test output, not at compile time where they belong.</p>
-<p><a href="https://github.com/thomhurst/TUnit/tree/main/TUnit.Mocks" target="_blank" rel="noopener external noreferrer">TUnit.Mocks</a> is the response. It&rsquo;s a <strong>standalone</strong>, source-generated mocking library shipping with the TUnit family. It depends on no test framework, runs against xUnit, NUnit, MSTest, or TUnit itself, and answers a question that&rsquo;s been sitting unasked for years: <em>what would mocking look like if you started over today, with Roslyn analyzers, source generators, and AOT as the baseline assumption?</em></p>
-<p>The official documentation is at <a href="https://tunit.dev/docs/writing-tests/mocking/" target="_blank" rel="noopener external noreferrer">tunit.dev/docs/writing-tests/mocking/</a>. Everything that follows is verified against the docs and the source in <a href="https://github.com/thomhurst/TUnit/tree/main/TUnit.Mocks" target="_blank" rel="noopener external noreferrer"><code>thomhurst/TUnit/TUnit.Mocks</code></a>.</p>
+<p><a href="https://github.com/thomhurst/TUnit/tree/main/src/TUnit.Mocks" target="_blank" rel="noopener external noreferrer">TUnit.Mocks</a> is the response. It&rsquo;s a <strong>standalone</strong>, source-generated mocking library shipping with the TUnit family. It depends on no test framework, runs against xUnit, NUnit, MSTest, or TUnit itself, and answers a question that&rsquo;s been sitting unasked for years: <em>what would mocking look like if you started over today, with Roslyn analyzers, source generators, and AOT as the baseline assumption?</em></p>
+<p>The official documentation is at <a href="https://tunit.dev/docs/writing-tests/mocking/" target="_blank" rel="noopener external noreferrer">tunit.dev/docs/writing-tests/mocking/</a>. Everything that follows is verified against the docs and the source in <a href="https://github.com/thomhurst/TUnit/tree/main/src/TUnit.Mocks" target="_blank" rel="noopener external noreferrer"><code>thomhurst/TUnit/TUnit.Mocks</code></a>.</p>
 
 
 
@@ -47,7 +47,7 @@
 <h2 id="the-problem-nsubstitute-inherits"><a href="https://daily-devops.net/posts/tunit-mocks-source-generated/#the-problem-nsubstitute-inherits" title="The Problem NSubstitute Inherits">The Problem NSubstitute Inherits</a></h2>
 <p>NSubstitute does not have a SponsorLink problem. It has a different problem, and it shares it with every other library that depends on <code>Castle.DynamicProxy</code>.</p>
 <p><strong>AOT (Ahead-of-Time Compilation) compatibility.</strong> <code>Castle.DynamicProxy</code> calls <code>System.Reflection.Emit</code> to materialize proxy types at runtime. NativeAOT and any sufficiently aggressive trimming pass both refuse. The workaround is to keep the JIT alive, which defeats half the reason to ship AOT in the first place.</p>
-<p><strong>Expression-tree fragility.</strong> NSubstitute parses <code>sub.GetUser(Arg.Any&lt;int&gt;()).Returns(user)</code> using <code>Castle</code>-generated proxies that intercept the method call and walk the call site. When the method involves generic constraints, ref structs, in-parameters, or default interface methods, the interception either fails outright or silently produces a setup that matches nothing. The error, if it appears at all, surfaces during the first invocation.</p>
+<p><strong>Call-recording fragility.</strong> NSubstitute handles <code>sub.GetUser(Arg.Any&lt;int&gt;()).Returns(user)</code> using <code>Castle</code>-generated proxies that intercept the method call and record it, so that <code>.Returns()</code> can attach to the last recorded call. When the method involves generic constraints, ref structs, in-parameters, or default interface methods, the interception either fails outright or silently produces a setup that matches nothing. The error, if it appears at all, surfaces during the first invocation.</p>
 <p><strong>Cold-start cost.</strong> Each first substitute of a type pays a one-time IL emission cost, and every <code>.Returns()</code> allocates and resolves call specifications at runtime. On a CI cold cache, with thousands of tests, this adds real wall time. Not catastrophic, but visible.</p>
 <p><strong>Static abstract members.</strong> Interfaces with static abstract members (an increasingly common .NET pattern since C# 11) trigger <code>CS8920</code> when passed as a generic type parameter. <code>Substitute.For&lt;IFoo&gt;()</code> refuses to compile if <code>IFoo</code> has any. The library has no escape hatch.</p>
 <p>None of these are dealbreakers individually. Stacked together, they are the reason <code>NSubstitute</code> keeps showing up on issue trackers as a candidate for the next step.</p>
@@ -56,7 +56,7 @@
 
 
 <h2 id="one-caveat-before-we-start-c-14--net-10"><a href="https://daily-devops.net/posts/tunit-mocks-source-generated/#one-caveat-before-we-start-c-14--net-10" title="One Caveat Before We Start: C# 14 / .NET 10">One Caveat Before We Start: C# 14 / .NET 10</a></h2>
-<p><code>TUnit.Mocks</code> requires <strong>C# 14 or later</strong> (<code>LangVersion</code> set to <code>14</code> or <code>preview</code>). The source generator emits <code>TM004</code> at compile time if it doesn&rsquo;t see it. The reason is the most ergonomic entry point uses C# 14 <em>static extension members</em>. If you&rsquo;re stuck on C# 12 or 13, you can still use the library, but you&rsquo;ll use the <code>Mock.Of&lt;T&gt;()</code> factory throughout instead of the <code>T.Mock()</code> syntax shown below.</p>
+<p><code>TUnit.Mocks</code> requires <strong>C# 14 or later</strong> (<code>LangVersion</code> set to <code>14</code> or <code>preview</code>). The source generator emits <code>TM004</code> at compile time if it doesn&rsquo;t see it. The reason is that the generated code uses C# 14 <em>extension members</em>. If you&rsquo;re stuck on C# 12 or 13, you can&rsquo;t use the library: <code>Mock.Of&lt;T&gt;()</code> needs the same generated code as the <code>T.Mock()</code> syntax shown below.</p>
 
 
 
@@ -75,12 +75,12 @@
 </span></span><span class="line"><span class="cl"><span class="n">IUserService</span> <span class="n">svc</span> <span class="p">=</span> <span class="n">mock</span><span class="p">;</span>                  <span class="c1">// implicit cast, no .Object</span>
 </span></span><span class="line"><span class="cl"><span class="n">List</span><span class="p">&lt;</span><span class="n">IUserService</span><span class="p">&gt;</span> <span class="n">all</span> <span class="p">=</span> <span class="p">[</span><span class="n">mock</span><span class="p">];</span>          <span class="c1">// works in collections</span>
 </span></span><span class="line"><span class="cl"><span class="kt">var</span> <span class="n">processor</span> <span class="p">=</span> <span class="k">new</span> <span class="n">OrderProcessor</span><span class="p">(</span><span class="n">mock</span><span class="p">);</span> <span class="c1">// passes as parameter</span>
-</span></span></code></pre></div><p>For older language versions, multi-interface mocks, wrap mocks, delegate mocks, or interfaces with static abstract members, the factory variants on the <code>Mock</code> static class remain:</p>
+</span></span></code></pre></div><p>For multi-interface mocks, wrap mocks, delegate mocks, or the generated bridge for interfaces with static abstract members, the factory variants on the <code>Mock</code> static class remain:</p>
 <div class="highlight"><pre tabindex="0" class="chroma"><code class="language-csharp" data-lang="csharp"><span class="line"><span class="cl"><span class="kt">var</span> <span class="n">alt</span>    <span class="p">=</span> <span class="n">Mock</span><span class="p">.</span><span class="n">Of</span><span class="p">&lt;</span><span class="n">IUserService</span><span class="p">&gt;();</span>            <span class="c1">// equivalent to IUserService.Mock()</span>
 </span></span><span class="line"><span class="cl"><span class="kt">var</span> <span class="n">multi</span>  <span class="p">=</span> <span class="n">Mock</span><span class="p">.</span><span class="n">Of</span><span class="p">&lt;</span><span class="n">ILogger</span><span class="p">,</span> <span class="n">IDisposable</span><span class="p">&gt;();</span>    <span class="c1">// multi-interface (up to 4)</span>
 </span></span><span class="line"><span class="cl"><span class="kt">var</span> <span class="n">del</span>    <span class="p">=</span> <span class="n">Mock</span><span class="p">.</span><span class="n">OfDelegate</span><span class="p">&lt;</span><span class="n">Func</span><span class="p">&lt;</span><span class="kt">int</span><span class="p">,</span> <span class="kt">string</span><span class="p">&gt;&gt;();</span>
 </span></span><span class="line"><span class="cl"><span class="kt">var</span> <span class="kd">partial</span> <span class="p">=</span> <span class="n">Mock</span><span class="p">.</span><span class="n">Wrap</span><span class="p">(</span><span class="n">realService</span><span class="p">);</span>            <span class="c1">// wrap a real instance</span>
-</span></span></code></pre></div><p>Source: <a href="https://github.com/thomhurst/TUnit/blob/main/TUnit.Mocks/Mock.cs" target="_blank" rel="noopener external noreferrer"><code>Mock.cs</code></a>, <a href="https://github.com/thomhurst/TUnit/blob/main/TUnit.Mocks/MockOfT.cs" target="_blank" rel="noopener external noreferrer"><code>MockOfT.cs</code></a>.</p>
+</span></span></code></pre></div><p>Source: <a href="https://github.com/thomhurst/TUnit/blob/main/src/TUnit.Mocks/Mock.cs" target="_blank" rel="noopener external noreferrer"><code>Mock.cs</code></a>, <a href="https://github.com/thomhurst/TUnit/blob/main/src/TUnit.Mocks/MockOfT.cs" target="_blank" rel="noopener external noreferrer"><code>MockOfT.cs</code></a>.</p>
 
 
 
@@ -117,7 +117,7 @@
 </span></span><span class="line"><span class="cl"><span class="n">mock</span><span class="p">.</span><span class="n">Delete</span><span class="p">(</span><span class="n">Any</span><span class="p">()).</span><span class="n">Throws</span><span class="p">(</span><span class="k">new</span> <span class="n">ArgumentException</span><span class="p">(</span><span class="s">&#34;bad id&#34;</span><span class="p">));</span>
 </span></span><span class="line"><span class="cl">
 </span></span><span class="line"><span class="cl"><span class="c1">// Callbacks</span>
-</span></span><span class="line"><span class="cl"><span class="n">mock</span><span class="p">.</span><span class="n">Process</span><span class="p">(</span><span class="n">Any</span><span class="p">()).</span><span class="n">Callback</span><span class="p">((</span><span class="kt">object?</span><span class="p">[]</span> <span class="n">args</span><span class="p">)</span> <span class="p">=&gt;</span> <span class="n">log</span><span class="p">.</span><span class="n">Add</span><span class="p">(</span><span class="n">args</span><span class="p">[</span><span class="m">0</span><span class="p">]!));</span>
+</span></span><span class="line"><span class="cl"><span class="n">mock</span><span class="p">.</span><span class="n">Process</span><span class="p">(</span><span class="n">Any</span><span class="p">()).</span><span class="n">Callback</span><span class="p">(</span><span class="n">arg</span> <span class="p">=&gt;</span> <span class="n">log</span><span class="p">.</span><span class="n">Add</span><span class="p">(</span><span class="n">arg</span><span class="p">));</span>
 </span></span><span class="line"><span class="cl">
 </span></span><span class="line"><span class="cl"><span class="c1">// Sequential behaviors: each .Then() advances the call counter</span>
 </span></span><span class="line"><span class="cl"><span class="n">mock</span><span class="p">.</span><span class="n">GetValue</span><span class="p">(</span><span class="n">Any</span><span class="p">())</span>
@@ -148,7 +148,7 @@
 </span></span><span class="line"><span class="cl"><span class="n">mock</span><span class="p">.</span><span class="n">SetupAllProperties</span><span class="p">();</span>
 </span></span><span class="line"><span class="cl"><span class="n">mock</span><span class="p">.</span><span class="n">Object</span><span class="p">.</span><span class="n">Name</span> <span class="p">=</span> <span class="s">&#34;Alice&#34;</span><span class="p">;</span>
 </span></span><span class="line"><span class="cl"><span class="kt">var</span> <span class="n">name</span> <span class="p">=</span> <span class="n">mock</span><span class="p">.</span><span class="n">Object</span><span class="p">.</span><span class="n">Name</span><span class="p">;</span>  <span class="c1">// &#34;Alice&#34;</span>
-</span></span></code></pre></div><p>No NSubstitute equivalent ships at this fluency level.</p>
+</span></span></code></pre></div><p>NSubstitute covers getters with <code>.Returns()</code> and tracks property values by default, but it has no dedicated setter syntax like this.</p>
 
 
 
@@ -161,7 +161,7 @@
 </span></span><span class="line"><span class="cl"><span class="n">mock</span><span class="p">.</span><span class="n">Delete</span><span class="p">(</span><span class="n">Any</span><span class="p">()).</span><span class="n">WasNeverCalled</span><span class="p">();</span>
 </span></span><span class="line"><span class="cl"><span class="n">mock</span><span class="p">.</span><span class="n">GetUser</span><span class="p">(</span><span class="m">42</span><span class="p">).</span><span class="n">WasCalled</span><span class="p">(</span><span class="n">Times</span><span class="p">.</span><span class="n">Once</span><span class="p">,</span> <span class="s">&#34;must run at startup&#34;</span><span class="p">);</span>  <span class="c1">// custom message</span>
 </span></span></code></pre></div><p><code>Times</code> carries the standard vocabulary (<code>Once</code>, <code>Never</code>, <code>AtLeastOnce</code>, <code>Exactly(n)</code>, <code>AtLeast(n)</code>, <code>AtMost(n)</code>, <code>Between(min, max)</code>).</p>
-<p>Cross-mock ordered verification is something I&rsquo;ve wanted in NSubstitute for years and never had cleanly:</p>
+<p>Cross-mock ordered verification exists in NSubstitute as <code>Received.InOrder</code>. Here it uses the same <code>.WasCalled()</code> chain as every other check:</p>
 <div class="highlight"><pre tabindex="0" class="chroma"><code class="language-csharp" data-lang="csharp"><span class="line"><span class="cl"><span class="n">Mock</span><span class="p">.</span><span class="n">VerifyInOrder</span><span class="p">(()</span> <span class="p">=&gt;</span>
 </span></span><span class="line"><span class="cl"><span class="p">{</span>
 </span></span><span class="line"><span class="cl">    <span class="n">mockLogger</span><span class="p">.</span><span class="n">Log</span><span class="p">(</span><span class="s">&#34;Starting&#34;</span><span class="p">).</span><span class="n">WasCalled</span><span class="p">();</span>
@@ -187,7 +187,7 @@
 </span></span><span class="line"><span class="cl">
 </span></span><span class="line"><span class="cl"><span class="n">repo</span><span class="p">.</span><span class="n">VerifyAll</span><span class="p">();</span>           <span class="c1">// throws AggregateException if any setup unmet</span>
 </span></span><span class="line"><span class="cl"><span class="n">repo</span><span class="p">.</span><span class="n">VerifyNoOtherCalls</span><span class="p">();</span>
-</span></span></code></pre></div><p>Source: <a href="https://github.com/thomhurst/TUnit/blob/main/TUnit.Mocks/MockRepository.cs" target="_blank" rel="noopener external noreferrer"><code>MockRepository.cs</code></a>.</p>
+</span></span></code></pre></div><p>Source: <a href="https://github.com/thomhurst/TUnit/blob/main/src/TUnit.Mocks/MockRepository.cs" target="_blank" rel="noopener external noreferrer"><code>MockRepository.cs</code></a>.</p>
 <p><strong>Auto-mocking (recursive).</strong> In loose mode, methods returning interface types auto-return functional mocks. Reach them via <code>Mock.Get(obj)</code>:</p>
 <div class="highlight"><pre tabindex="0" class="chroma"><code class="language-csharp" data-lang="csharp"><span class="line"><span class="cl"><span class="kt">var</span> <span class="n">mock</span> <span class="p">=</span> <span class="n">IServiceA</span><span class="p">.</span><span class="n">Mock</span><span class="p">();</span>
 </span></span><span class="line"><span class="cl"><span class="kt">var</span> <span class="n">serviceB</span> <span class="p">=</span> <span class="n">mock</span><span class="p">.</span><span class="n">Object</span><span class="p">.</span><span class="n">GetServiceB</span><span class="p">();</span>   <span class="c1">// not null — an auto-mock</span>
@@ -239,21 +239,22 @@
 
 <h2 id="what-generatemock-is-actually-for"><a href="https://daily-devops.net/posts/tunit-mocks-source-generated/#what-generatemock-is-actually-for" title="What [GenerateMock] Is Actually For">What <code>[GenerateMock]</code> Is Actually For</a></h2>
 <p>The <code>[assembly: GenerateMock(typeof(IFoo))]</code> attribute is <em>not</em> the normal entry point. Most types are picked up automatically when you call <code>T.Mock()</code> or <code>Mock.Of&lt;T&gt;()</code>. The attribute exists for one specific case: types with <strong>static abstract members</strong>. Those trigger <code>CS8920</code> (&ldquo;the interface has unresolved static abstract members&rdquo;) when used as a generic type parameter, and <code>Mock.Of&lt;IMyParseable&gt;()</code> refuses to compile — same wall NSubstitute hits.</p>
-<p>TUnit.Mocks&rsquo; workaround is to emit a <em>bridge interface</em> (suffixed <code>_Mockable</code>) with default implementations for the static abstract surface. You mock the bridge instead:</p>
+<p>TUnit.Mocks&rsquo; workaround is to emit a <em>bridge interface</em> (suffixed <code>Mockable</code>) with default implementations for the static abstract surface. You mock the bridge instead:</p>
 <div class="highlight"><pre tabindex="0" class="chroma"><code class="language-csharp" data-lang="csharp"><span class="line"><span class="cl"><span class="k">using</span> <span class="nn">TUnit.Mocks</span><span class="p">;</span>
 </span></span><span class="line"><span class="cl"><span class="na">
 </span></span></span><span class="line"><span class="cl"><span class="na">[assembly: GenerateMock(typeof(IMyParseable))]</span>
 </span></span><span class="line"><span class="cl">
-</span></span><span class="line"><span class="cl"><span class="kd">public</span> <span class="k">interface</span> <span class="nc">IMyParseable</span> <span class="p">:</span> <span class="n">IParsable</span><span class="p">&lt;</span><span class="n">IMyParseable</span><span class="p">&gt;</span>
+</span></span><span class="line"><span class="cl"><span class="kd">public</span> <span class="k">interface</span> <span class="nc">IMyParseable</span>
 </span></span><span class="line"><span class="cl"><span class="p">{</span>
+</span></span><span class="line"><span class="cl">    <span class="kd">static</span> <span class="kd">abstract</span> <span class="kt">string</span> <span class="n">CreateDefaultName</span><span class="p">();</span>
 </span></span><span class="line"><span class="cl">    <span class="kt">string</span> <span class="n">Format</span><span class="p">();</span>
 </span></span><span class="line"><span class="cl"><span class="p">}</span>
 </span></span><span class="line"><span class="cl">
 </span></span><span class="line"><span class="cl"><span class="c1">// In your test:</span>
-</span></span><span class="line"><span class="cl"><span class="kt">var</span> <span class="n">mock</span> <span class="p">=</span> <span class="n">Mock</span><span class="p">.</span><span class="n">Of</span><span class="p">&lt;</span><span class="n">TUnit_Mocks_Tests_IMyParseable_Mockable</span><span class="p">&gt;();</span>
+</span></span><span class="line"><span class="cl"><span class="kt">var</span> <span class="n">mock</span> <span class="p">=</span> <span class="n">Mock</span><span class="p">.</span><span class="n">Of</span><span class="p">&lt;</span><span class="n">IMyParseableMockable</span><span class="p">&gt;();</span>
 </span></span><span class="line"><span class="cl"><span class="n">mock</span><span class="p">.</span><span class="n">Format</span><span class="p">().</span><span class="n">Returns</span><span class="p">(</span><span class="s">&#34;formatted&#34;</span><span class="p">);</span>
 </span></span></code></pre></div><p>This is one of the very few places in the API where the source-generation model leaks into the test code. For 99% of types, you never see the attribute at all. NSubstitute has no equivalent. If your interface uses static abstract members, you&rsquo;re either rewriting the interface or wrapping it.</p>
-<p>Source: <a href="https://github.com/thomhurst/TUnit/blob/main/TUnit.Mocks/GenerateMockAttribute.cs" target="_blank" rel="noopener external noreferrer"><code>GenerateMockAttribute.cs</code></a>.</p>
+<p>Source: <a href="https://github.com/thomhurst/TUnit/blob/main/src/TUnit.Mocks/GenerateMockAttribute.cs" target="_blank" rel="noopener external noreferrer"><code>GenerateMockAttribute.cs</code></a>.</p>
 
 
 
@@ -277,17 +278,17 @@
 </span></span><span class="line"><span class="cl">
 </span></span><span class="line"><span class="cl"><span class="n">mock</span><span class="p">.</span><span class="n">GetUser</span><span class="p">(</span><span class="m">42</span><span class="p">).</span><span class="n">WasCalled</span><span class="p">(</span><span class="n">Times</span><span class="p">.</span><span class="n">Once</span><span class="p">);</span>
 </span></span><span class="line"><span class="cl"><span class="n">mock</span><span class="p">.</span><span class="n">Save</span><span class="p">(</span><span class="n">Any</span><span class="p">()).</span><span class="n">WasNeverCalled</span><span class="p">();</span>
-</span></span></code></pre></div><p>Roughly half the syntactic noise vanishes — partly because the <code>Arg.</code> prefix is gone, partly because raw values match exactly without <code>Arg.Is(...)</code>. Where the two diverge in capability (and where TUnit.Mocks pulls ahead) is the framework surface: strict mode, repositories, state machines, wrap mocks, <code>VerifyInOrder</code>, property mocking. Those translate as feature <em>additions</em>, not API changes.</p>
+</span></span></code></pre></div><p>Roughly half the syntactic noise vanishes — partly because the <code>Arg.</code> prefix is gone, partly because raw values match exactly without <code>Arg.Is(...)</code>. Where the two diverge in capability (and where TUnit.Mocks pulls ahead) is the framework surface: strict mode, repositories, state machines, dedicated setter setup. Those translate as feature <em>additions</em>, not API changes.</p>
 
 
 
 
 <h2 id="where-it-still-hurts"><a href="https://daily-devops.net/posts/tunit-mocks-source-generated/#where-it-still-hurts" title="Where It Still Hurts">Where It Still Hurts</a></h2>
 <p>I want to be honest about where this is not yet drop-in.</p>
-<p><strong>C# 14 requirement.</strong> If you&rsquo;re stuck on C# 12 or 13, <code>T.Mock()</code> and extension-property setup are off the table. You can still use <code>Mock.Of&lt;T&gt;()</code> and most features, but the ergonomic gap closes.</p>
+<p><strong>C# 14 requirement.</strong> If you&rsquo;re stuck on C# 12 or 13, the library is off the table. <code>Mock.Of&lt;T&gt;()</code> does not help, because the generated setup code needs C# 14 as well.</p>
 <p><strong>Maturity gap.</strong> NSubstitute has a decade of edge cases catalogued in issues and Stack Overflow answers. <code>TUnit.Mocks</code> is much newer. When a setup behaves unexpectedly, the search results are sparse. This will close with time.</p>
-<p><strong>Generator diagnostics.</strong> The source generator surfaces some errors cleanly (missing factory, wrong type, language version). Others — especially around complex generic constraints — show up as compile errors on the <em>generated</em> code. Read the generated file in <code>obj/Generated/</code>; it&rsquo;s the fastest way to understand what the generator decided to emit.</p>
-<p><strong>Wrap mocks need virtual members.</strong> <code>Mock.Wrap&lt;T&gt;(instance)</code> requires <code>T</code> to be non-sealed with virtual members the generator can override. Sealed classes (including most records with bodies) can&rsquo;t be wrapped. NSubstitute hits the same wall.</p>
+<p><strong>Generator diagnostics.</strong> The source generator surfaces some errors cleanly (missing factory, wrong type, language version). Others — especially around complex generic constraints — show up as compile errors on the <em>generated</em> code. Set <code>EmitCompilerGeneratedFiles</code> to <code>true</code> and read the generated file in <code>obj/&lt;Configuration&gt;/&lt;TargetFramework&gt;/generated/</code>; it&rsquo;s the fastest way to understand what the generator decided to emit.</p>
+<p><strong>Wrap mocks need virtual members.</strong> <code>Mock.Wrap&lt;T&gt;(instance)</code> requires <code>T</code> to be non-sealed with virtual members the generator can override. Sealed classes can&rsquo;t be wrapped, and neither can records, sealed or not. NSubstitute hits the same wall with sealed classes.</p>
 <p><strong>Ecosystem.</strong> Libraries that ship <code>NSubstitute.Extensions</code> or test helpers built on its argument matchers won&rsquo;t transparently work. Migration is per-test, not per-project.</p>
 
 
@@ -296,7 +297,7 @@
 <h2 id="a-realistic-migration-path"><a href="https://daily-devops.net/posts/tunit-mocks-source-generated/#a-realistic-migration-path" title="A Realistic Migration Path">A Realistic Migration Path</a></h2>
 <p>This is what worked on the project I tried it on.</p>
 <ol>
-<li><strong>Bump <code>LangVersion</code> to <code>14</code> first.</strong> Without it, you get TM004 and the most useful syntax is locked.</li>
+<li><strong>Bump <code>LangVersion</code> to <code>14</code> first.</strong> Without it, the build fails and none of the syntax is available.</li>
 <li><strong>Add <code>TUnit.Mocks</code> alongside <code>NSubstitute</code>.</strong> Both coexist across fixtures. Don&rsquo;t mix them within a single test file — the cognitive cost is real even though the technical conflict is small.</li>
 <li><strong>Migrate new tests first.</strong> Anything written from scratch uses <code>T.Mock()</code>. Old tests stay on NSubstitute until they break.</li>
 <li><strong>Migrate by fixture, not by file.</strong> One library per test class.</li>
@@ -309,7 +310,7 @@
 
 
 <h2 id="when-to-stay-on-nsubstitute"><a href="https://daily-devops.net/posts/tunit-mocks-source-generated/#when-to-stay-on-nsubstitute" title="When to Stay on NSubstitute">When to Stay on NSubstitute</a></h2>
-<p>Don&rsquo;t migrate just because something is new. If the test suite is in maintenance mode and nobody&rsquo;s touching it, the cost outweighs the benefit. Same if you can&rsquo;t move to C# 14 yet: the ergonomic gap closes hard without static extension members and extension properties. And if CI depends heavily on <code>NSubstitute.Analyzers</code> rules, verify the TUnit.Mocks analyzer coverage first. The rule sets differ, and losing existing guardrails by accident is a bad trade.</p>
+<p>Don&rsquo;t migrate just because something is new. If the test suite is in maintenance mode and nobody&rsquo;s touching it, the cost outweighs the benefit. Same if you can&rsquo;t move to C# 14 yet: TUnit.Mocks does not build with an older language version. And if CI depends heavily on <code>NSubstitute.Analyzers</code> rules, verify the TUnit.Mocks analyzer coverage first. The rule sets differ, and losing existing guardrails by accident is a bad trade.</p>
 
 
 
@@ -373,24 +374,24 @@ The syntax closely mirrors that of xUnit, minimizing friction while adding small
 </span></span><span class="line"><span class="cl"><span class="kd">public</span> <span class="k">class</span> <span class="nc">ArithmeticTests</span>
 </span></span><span class="line"><span class="cl"><span class="p">{</span>
 </span></span><span class="line"><span class="cl"><span class="na">    [Test]</span>
-</span></span><span class="line"><span class="cl">    <span class="kd">public</span> <span class="k">void</span> <span class="n">Add_ShouldReturnSum</span><span class="p">()</span>
+</span></span><span class="line"><span class="cl">    <span class="kd">public</span> <span class="kd">async</span> <span class="n">Task</span> <span class="n">Add_ShouldReturnSum</span><span class="p">()</span>
 </span></span><span class="line"><span class="cl">    <span class="p">{</span>
-</span></span><span class="line"><span class="cl">        <span class="n">Assert</span><span class="p">.</span><span class="n">That</span><span class="p">(</span><span class="m">2</span> <span class="p">+</span> <span class="m">3</span><span class="p">).</span><span class="n">IsEqualTo</span><span class="p">(</span><span class="m">5</span><span class="p">);</span>
+</span></span><span class="line"><span class="cl">        <span class="k">await</span> <span class="n">Assert</span><span class="p">.</span><span class="n">That</span><span class="p">(</span><span class="m">2</span> <span class="p">+</span> <span class="m">3</span><span class="p">).</span><span class="n">IsEqualTo</span><span class="p">(</span><span class="m">5</span><span class="p">);</span>
 </span></span><span class="line"><span class="cl">    <span class="p">}</span>
 </span></span><span class="line"><span class="cl"><span class="na">
 </span></span></span><span class="line"><span class="cl"><span class="na">    [Test]</span>
 </span></span><span class="line"><span class="cl"><span class="na">    [Arguments(2, 3, 5)]</span>
 </span></span><span class="line"><span class="cl"><span class="na">    [Arguments(10, 20, 30)]</span>
-</span></span><span class="line"><span class="cl">    <span class="kd">public</span> <span class="k">void</span> <span class="n">Parameterized_Add</span><span class="p">(</span><span class="kt">int</span> <span class="n">a</span><span class="p">,</span> <span class="kt">int</span> <span class="n">b</span><span class="p">,</span> <span class="kt">int</span> <span class="n">expected</span><span class="p">)</span>
+</span></span><span class="line"><span class="cl">    <span class="kd">public</span> <span class="kd">async</span> <span class="n">Task</span> <span class="n">Parameterized_Add</span><span class="p">(</span><span class="kt">int</span> <span class="n">a</span><span class="p">,</span> <span class="kt">int</span> <span class="n">b</span><span class="p">,</span> <span class="kt">int</span> <span class="n">expected</span><span class="p">)</span>
 </span></span><span class="line"><span class="cl">    <span class="p">{</span>
-</span></span><span class="line"><span class="cl">        <span class="n">Assert</span><span class="p">.</span><span class="n">That</span><span class="p">(</span><span class="n">a</span> <span class="p">+</span> <span class="n">b</span><span class="p">).</span><span class="n">IsEqualTo</span><span class="p">(</span><span class="n">expected</span><span class="p">);</span>
+</span></span><span class="line"><span class="cl">        <span class="k">await</span> <span class="n">Assert</span><span class="p">.</span><span class="n">That</span><span class="p">(</span><span class="n">a</span> <span class="p">+</span> <span class="n">b</span><span class="p">).</span><span class="n">IsEqualTo</span><span class="p">(</span><span class="n">expected</span><span class="p">);</span>
 </span></span><span class="line"><span class="cl">    <span class="p">}</span>
 </span></span><span class="line"><span class="cl"><span class="na">
 </span></span></span><span class="line"><span class="cl"><span class="na">    [Test]</span>
 </span></span><span class="line"><span class="cl"><span class="na">    [DependsOn(nameof(Add_ShouldReturnSum))]</span>
-</span></span><span class="line"><span class="cl">    <span class="kd">public</span> <span class="k">void</span> <span class="n">DependentTest</span><span class="p">()</span>
+</span></span><span class="line"><span class="cl">    <span class="kd">public</span> <span class="kd">async</span> <span class="n">Task</span> <span class="n">DependentTest</span><span class="p">()</span>
 </span></span><span class="line"><span class="cl">    <span class="p">{</span>
-</span></span><span class="line"><span class="cl">        <span class="n">Assert</span><span class="p">.</span><span class="n">That</span><span class="p">(</span><span class="m">1</span> <span class="p">+</span> <span class="m">1</span><span class="p">).</span><span class="n">IsEqualTo</span><span class="p">(</span><span class="m">2</span><span class="p">);</span>
+</span></span><span class="line"><span class="cl">        <span class="k">await</span> <span class="n">Assert</span><span class="p">.</span><span class="n">That</span><span class="p">(</span><span class="m">1</span> <span class="p">+</span> <span class="m">1</span><span class="p">).</span><span class="n">IsEqualTo</span><span class="p">(</span><span class="m">2</span><span class="p">);</span>
 </span></span><span class="line"><span class="cl">    <span class="p">}</span>
 </span></span><span class="line"><span class="cl"><span class="p">}</span>
 </span></span></code></pre></div><p>Compare that to <strong>MSTest</strong>, <strong>xUnit</strong>, and <strong>NUnit</strong>:</p>
@@ -471,7 +472,7 @@ That change has measurable consequences:</p>
 					<td>Reflection</td>
 					<td>~1.6s</td>
 					<td>Limited</td>
-					<td>No</td>
+					<td>Partial</td>
 					<td>Very High</td>
 			</tr>
 			<tr>
@@ -505,7 +506,7 @@ That’s not academic — in enterprise CI pipelines, small savings compound fas
 <blockquote>
 <p><strong>Example:</strong></p>
 <p>10,000 builds per week × 15 seconds saved per run → <strong>41 hours saved weekly</strong>.<br/>
-At $50/hour in build infrastructure costs, that’s roughly <strong>$2,000 per month</strong> in real value.</p>
+At $50/hour in build infrastructure costs, that’s roughly <strong>$2,000 per week</strong> in real value.</p>
 <p>This is where TUnit begins to show <strong>economic relevance</strong> — not just theoretical efficiency.</p>
 </blockquote>
 

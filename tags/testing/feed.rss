@@ -10,7 +10,7 @@
     <description>Recent content in Software Testing and Quality Assurance on Daily DevOps &amp; .NET</description>
     <language>en</language>
     <copyright>© 2026 Daily DevOps &amp; .NET</copyright>
-    <lastBuildDate>Tue, 29 Dec 2026 21:11:08 +0000</lastBuildDate>
+    <lastBuildDate>Tue, 29 Dec 2026 23:24:48 +0000</lastBuildDate>
     <image>
       <url>https://daily-devops.net/images/logo_hu_4860a83d35cb068.png</url>
       <title>Software Testing and Quality Assurance on Daily DevOps &amp; .NET</title>
@@ -52,8 +52,8 @@ and DI lifetime traps that turn deterministic bugs into apparently flaky tests.<
 
 
 <h2 id="advance-vs-setutcnow-the-distinction-that-matters"><a href="https://daily-devops.net/posts/timeprovider-test-patterns-that-actually-hold/#advance-vs-setutcnow-the-distinction-that-matters" title="Advance vs SetUtcNow: The Distinction That Matters">Advance vs SetUtcNow: The Distinction That Matters</a></h2>
-<p><code>FakeTimeProvider</code> exposes two methods that look interchangeable. They are not.</p>
-<p><code>SetUtcNow</code> sets the absolute time. It does not fire timer callbacks. Use it for test setup only: establishing a known starting point before the system under test (SUT) is constructed or before the first operation.</p>
+<p><code>FakeTimeProvider</code> exposes two methods that look interchangeable. They differ in how you state the time: absolute or relative.</p>
+<p><code>SetUtcNow</code> sets the absolute time. Moving it forward fires every timer callback that becomes due, just like <code>Advance</code>; moving it backward throws. Use it for test setup only: establishing a known starting point before the system under test (SUT) is constructed or before the first operation.</p>
 <p><code>Advance</code> moves time forward by a delta and fires any timer callbacks scheduled to run within that window. Use it in the act phase to trigger time-driven behavior.</p>
 <div class="highlight"><pre tabindex="0" class="chroma"><code class="language-csharp" data-lang="csharp"><span class="line"><span class="cl"><span class="kt">var</span> <span class="n">fakeTime</span> <span class="p">=</span> <span class="k">new</span> <span class="n">FakeTimeProvider</span><span class="p">();</span>
 </span></span><span class="line"><span class="cl"><span class="n">fakeTime</span><span class="p">.</span><span class="n">SetUtcNow</span><span class="p">(</span><span class="n">DateTimeOffset</span><span class="p">.</span><span class="n">Parse</span><span class="p">(</span><span class="s">&#34;2026-06-23T09:00:00Z&#34;</span><span class="p">));</span> <span class="c1">// setup: no callbacks fire</span>
@@ -63,7 +63,7 @@ and DI lifetime traps that turn deterministic bugs into apparently flaky tests.<
 </span></span><span class="line"><span class="cl">
 </span></span><span class="line"><span class="cl"><span class="n">fakeTime</span><span class="p">.</span><span class="n">Advance</span><span class="p">(</span><span class="n">TimeSpan</span><span class="p">.</span><span class="n">FromMinutes</span><span class="p">(</span><span class="m">11</span><span class="p">));</span> <span class="c1">// act: expiry callback fires</span>
 </span></span><span class="line"><span class="cl"><span class="n">Assert</span><span class="p">.</span><span class="n">True</span><span class="p">(</span><span class="n">sut</span><span class="p">.</span><span class="n">IsLeaseExpired</span><span class="p">);</span>
-</span></span></code></pre></div><p>If you call <code>SetUtcNow</code> during the act phase, the clock moves but no callbacks trigger. The lease expiry timer never fires. The test passes for the wrong reason. This is the single most common source of tests that appear correct but provide no safety guarantee.</p>
+</span></span></code></pre></div><p>The method that moves the clock without triggering callbacks is <code>AdjustTime</code>. If you call it during the act phase, the lease expiry timer never fires, and a test that expects nothing to happen passes for the wrong reason. Reserve it for simulating system clock changes.</p>
 <p>One additional property worth knowing: <code>AutoAdvanceAmount</code>. When set, <code>FakeTimeProvider</code> increments the clock by that amount each time <code>GetUtcNow()</code> is called. Occasionally useful for integration tests that need monotonically increasing timestamps without explicit control, but rarely necessary.</p>
 
 
@@ -105,12 +105,12 @@ and DI lifetime traps that turn deterministic bugs into apparently flaky tests.<
 
 <h2 id="pattern-periodictimer-under-faketimeprovider"><a href="https://daily-devops.net/posts/timeprovider-test-patterns-that-actually-hold/#pattern-periodictimer-under-faketimeprovider" title="Pattern: PeriodicTimer Under FakeTimeProvider">Pattern: PeriodicTimer Under FakeTimeProvider</a></h2>
 <p><code>PeriodicTimer</code> is the modern .NET answer to &ldquo;I want a loop that fires every N&rdquo;. Under <code>FakeTimeProvider</code>, <code>WaitForNextTickAsync</code> returns when you advance time past the period boundary.</p>
-<p>The ordering constraint: you must start awaiting the next tick <em>before</em> you advance time. Advancing before the <code>await</code> puts you in a race against the thread pool.</p>
+<p>The ordering constraint: the timer must exist <em>before</em> you advance time. A tick that fires while nobody is awaiting is remembered, so a later <code>WaitForNextTickAsync</code> completes immediately (several missed ticks collapse into one). A timer created after <code>Advance</code> only starts counting from the new time.</p>
 <div class="highlight"><pre tabindex="0" class="chroma"><code class="language-csharp" data-lang="csharp"><span class="line"><span class="cl"><span class="kt">var</span> <span class="n">fakeTime</span> <span class="p">=</span> <span class="k">new</span> <span class="n">FakeTimeProvider</span><span class="p">();</span>
 </span></span><span class="line"><span class="cl"><span class="n">fakeTime</span><span class="p">.</span><span class="n">SetUtcNow</span><span class="p">(</span><span class="n">DateTimeOffset</span><span class="p">.</span><span class="n">Parse</span><span class="p">(</span><span class="s">&#34;2026-06-23T09:00:00Z&#34;</span><span class="p">));</span>
 </span></span><span class="line"><span class="cl"><span class="k">using</span> <span class="nn">var</span> <span class="n">timer</span> <span class="p">=</span> <span class="k">new</span> <span class="n">PeriodicTimer</span><span class="p">(</span><span class="n">TimeSpan</span><span class="p">.</span><span class="n">FromSeconds</span><span class="p">(</span><span class="m">30</span><span class="p">),</span> <span class="n">fakeTime</span><span class="p">);</span>
 </span></span><span class="line"><span class="cl">
-</span></span><span class="line"><span class="cl"><span class="c1">// correct order: await first, then advance</span>
+</span></span><span class="line"><span class="cl"><span class="c1">// correct order: create the timer, then advance</span>
 </span></span><span class="line"><span class="cl"><span class="kt">var</span> <span class="n">tickTask</span> <span class="p">=</span> <span class="n">timer</span><span class="p">.</span><span class="n">WaitForNextTickAsync</span><span class="p">();</span>
 </span></span><span class="line"><span class="cl"><span class="n">Assert</span><span class="p">.</span><span class="n">False</span><span class="p">(</span><span class="n">tickTask</span><span class="p">.</span><span class="n">IsCompleted</span><span class="p">);</span>
 </span></span><span class="line"><span class="cl">
@@ -121,10 +121,11 @@ and DI lifetime traps that turn deterministic bugs into apparently flaky tests.<
 </span></span><span class="line"><span class="cl"><span class="n">Assert</span><span class="p">.</span><span class="n">True</span><span class="p">(</span><span class="n">tickTask</span><span class="p">.</span><span class="n">IsCompleted</span><span class="p">);</span>
 </span></span><span class="line"><span class="cl"><span class="k">await</span> <span class="n">tickTask</span><span class="p">;</span> <span class="c1">// returns true; returns false only when the timer is disposed</span>
 </span></span></code></pre></div><p>The wrong order:</p>
-<div class="highlight"><pre tabindex="0" class="chroma"><code class="language-csharp" data-lang="csharp"><span class="line"><span class="cl"><span class="c1">// race: Advance fires the callback before the await registers</span>
+<div class="highlight"><pre tabindex="0" class="chroma"><code class="language-csharp" data-lang="csharp"><span class="line"><span class="cl"><span class="c1">// too early: the timer does not exist yet when time moves</span>
 </span></span><span class="line"><span class="cl"><span class="n">fakeTime</span><span class="p">.</span><span class="n">Advance</span><span class="p">(</span><span class="n">TimeSpan</span><span class="p">.</span><span class="n">FromSeconds</span><span class="p">(</span><span class="m">30</span><span class="p">));</span>
-</span></span><span class="line"><span class="cl"><span class="kt">var</span> <span class="n">ticked</span> <span class="p">=</span> <span class="k">await</span> <span class="n">timer</span><span class="p">.</span><span class="n">WaitForNextTickAsync</span><span class="p">();</span> <span class="c1">// may return the next tick, not this one</span>
-</span></span></code></pre></div><p>This fails intermittently. It passes on a quiet developer machine and fails on a loaded CI agent. Write the <code>await</code> first.</p>
+</span></span><span class="line"><span class="cl"><span class="k">using</span> <span class="nn">var</span> <span class="n">timer</span> <span class="p">=</span> <span class="k">new</span> <span class="n">PeriodicTimer</span><span class="p">(</span><span class="n">TimeSpan</span><span class="p">.</span><span class="n">FromSeconds</span><span class="p">(</span><span class="m">30</span><span class="p">),</span> <span class="n">fakeTime</span><span class="p">);</span>
+</span></span><span class="line"><span class="cl"><span class="kt">var</span> <span class="n">ticked</span> <span class="p">=</span> <span class="k">await</span> <span class="n">timer</span><span class="p">.</span><span class="n">WaitForNextTickAsync</span><span class="p">();</span> <span class="c1">// hangs until someone advances again</span>
+</span></span></code></pre></div><p>When a background service creates the timer, this fails intermittently. It passes on a quiet developer machine and fails on a loaded CI agent. Make sure the timer exists first.</p>
 
 
 
@@ -136,7 +137,7 @@ and DI lifetime traps that turn deterministic bugs into apparently flaky tests.<
 </span></span><span class="line"><span class="cl">
 </span></span><span class="line"><span class="cl"><span class="c1">// correct: uses FakeTimeProvider</span>
 </span></span><span class="line"><span class="cl"><span class="k">using</span> <span class="nn">var</span> <span class="n">cts</span> <span class="p">=</span> <span class="k">new</span> <span class="n">CancellationTokenSource</span><span class="p">(</span><span class="n">TimeSpan</span><span class="p">.</span><span class="n">FromSeconds</span><span class="p">(</span><span class="m">5</span><span class="p">),</span> <span class="n">fakeTime</span><span class="p">);</span>
-</span></span><span class="line"><span class="cl"><span class="c1">// or equivalently:</span>
+</span></span><span class="line"><span class="cl"><span class="c1">// or equivalently (extension method from the Microsoft.Bcl.TimeProvider package):</span>
 </span></span><span class="line"><span class="cl"><span class="k">using</span> <span class="nn">var</span> <span class="n">cts</span> <span class="p">=</span> <span class="n">fakeTime</span><span class="p">.</span><span class="n">CreateCancellationTokenSource</span><span class="p">(</span><span class="n">TimeSpan</span><span class="p">.</span><span class="n">FromSeconds</span><span class="p">(</span><span class="m">5</span><span class="p">));</span>
 </span></span></code></pre></div><p>The overload without <code>TimeProvider</code> is the single most common reason for flaky tests in code that otherwise correctly uses <code>TimeProvider</code>. Everything looks wired up; the tests pass locally; they fail under load because they depend on real elapsed time to trigger cancellation.</p>
 <p>The test for the correct pattern:</p>
@@ -152,7 +153,7 @@ and DI lifetime traps that turn deterministic bugs into apparently flaky tests.<
 </span></span><span class="line"><span class="cl">
 </span></span><span class="line"><span class="cl"><span class="n">fakeTime</span><span class="p">.</span><span class="n">Advance</span><span class="p">(</span><span class="n">TimeSpan</span><span class="p">.</span><span class="n">FromSeconds</span><span class="p">(</span><span class="m">1</span><span class="p">));</span>
 </span></span><span class="line"><span class="cl"><span class="n">Assert</span><span class="p">.</span><span class="n">True</span><span class="p">(</span><span class="n">cts</span><span class="p">.</span><span class="n">IsCancellationRequested</span><span class="p">);</span>  <span class="c1">// exactly at boundary</span>
-</span></span></code></pre></div><p>If you only write the test that verifies cancellation fires <em>eventually</em>, without also verifying it has <em>not</em> fired at the boundary, you miss the class of bugs where tokens cancel too early. Both assertions matter.</p>
+</span></span></code></pre></div><p>If you only write the test that verifies cancellation fires <em>eventually</em>, without also verifying it has <em>not</em> fired just before the boundary, you miss the class of bugs where tokens cancel too early. Both assertions matter.</p>
 
 
 
@@ -230,7 +231,8 @@ and DI lifetime traps that turn deterministic bugs into apparently flaky tests.<
 <p><strong>Reset between tests.</strong> If you share the host, reset the fake at the start of each test:</p>
 <div class="highlight"><pre tabindex="0" class="chroma"><code class="language-csharp" data-lang="csharp"><span class="line"><span class="cl"><span class="kd">public</span> <span class="n">ExportJobTests</span><span class="p">(</span><span class="cm">/* injected factory and FakeTimeProvider */</span><span class="p">)</span>
 </span></span><span class="line"><span class="cl"><span class="p">{</span>
-</span></span><span class="line"><span class="cl">    <span class="n">_fakeTime</span><span class="p">.</span><span class="n">SetUtcNow</span><span class="p">(</span><span class="n">DateTimeOffset</span><span class="p">.</span><span class="n">Parse</span><span class="p">(</span><span class="s">&#34;2026-06-23T09:00:00Z&#34;</span><span class="p">));</span>
+</span></span><span class="line"><span class="cl">    <span class="c1">// AdjustTime may move backward; SetUtcNow would throw here</span>
+</span></span><span class="line"><span class="cl">    <span class="n">_fakeTime</span><span class="p">.</span><span class="n">AdjustTime</span><span class="p">(</span><span class="n">DateTimeOffset</span><span class="p">.</span><span class="n">Parse</span><span class="p">(</span><span class="s">&#34;2026-06-23T09:00:00Z&#34;</span><span class="p">));</span>
 </span></span><span class="line"><span class="cl"><span class="p">}</span>
 </span></span></code></pre></div><p>Do not mix the two approaches within the same test class. Cross-test contamination that looks like a flaky test is almost always a deterministic ordering bug. It passes locally if you run tests alphabetically and fails in CI when the runner picks a different order.</p>
 
@@ -240,7 +242,7 @@ and DI lifetime traps that turn deterministic bugs into apparently flaky tests.<
 <h2 id="what-you-cannot-test-this-way"><a href="https://daily-devops.net/posts/timeprovider-test-patterns-that-actually-hold/#what-you-cannot-test-this-way" title="What You Cannot Test This Way">What You Cannot Test This Way</a></h2>
 <p>Some scenarios require a different kind of test entirely:</p>
 <ul>
-<li><strong>Daylight saving transitions through <code>DateTime.Now</code>.</strong> <code>TimeProvider</code> works in UTC offsets. It does not simulate OS-level DST handling. If your code relies on local time zone conversions at the transition boundary, <code>FakeTimeProvider</code> cannot reproduce the ambiguity.</li>
+<li><strong>Daylight saving transitions through <code>DateTime.Now</code>.</strong> <code>DateTime.Now</code> bypasses <code>TimeProvider</code> and always uses the OS clock and time zone. Code that calls <code>GetLocalNow()</code> instead is testable: set the zone with <code>FakeTimeProvider.SetLocalTimeZone</code> and advance across the transition.</li>
 <li><strong><code>Stopwatch</code> precision.</strong> <code>Stopwatch</code> is a separate API not covered by <code>TimeProvider</code>. Code that measures elapsed wall time with <code>Stopwatch</code> is not controllable through this abstraction.</li>
 <li><strong>OS scheduler granularity.</strong> If correctness depends on callbacks firing within a specific real-time window (not just in the right logical order), you need a real clock and a controlled environment.</li>
 <li><strong>Monotonic time across process restarts.</strong> Anything that makes assumptions about monotonicity beyond a single process lifetime cannot be tested in isolation.</li>
@@ -268,11 +270,11 @@ and DI lifetime traps that turn deterministic bugs into apparently flaky tests.<
       <pubDate>Thu, 11 Jun 2026 17:00:00 +0200</pubDate>
       <dc:creator>Martin Stühmer</dc:creator>
       <description>Most .NET test projects rely on NSubstitute and Castle.DynamicProxy. That foundation is cracking: NativeAOT breaks it, trimming strips it, cold-start costs accumulate. TUnit.Mocks takes a different route: a source generator emits typed mocks at compile time, IService.Mock() (or Mock.Of()) is the entry point, runtime reflection is gone.</description>
-      <content:encoded><![CDATA[<p>Open any .NET test project started in the last two years and the mocking line in the <code>.csproj</code> usually reads <code>NSubstitute</code>. Three years ago, it read <code>Moq</code>. The flip happened fast, and most of the industry has not gone back. What both share, however, is the same architectural foundation: <code>Castle.DynamicProxy</code>, runtime IL (Intermediate Language) emission, expression-tree-driven dispatch. The libraries differ in API ergonomics. They are identical underneath.</p>
+      <content:encoded><![CDATA[<p>Open any .NET test project started in the last two years and the mocking line in the <code>.csproj</code> usually reads <code>NSubstitute</code>. Three years ago, it read <code>Moq</code>. The flip happened fast, and most of the industry has not gone back. What both share, however, is the same architectural foundation: <code>Castle.DynamicProxy</code>, runtime IL (Intermediate Language) emission, proxy-based call interception. The libraries differ in API ergonomics. They are identical underneath.</p>
 <p>That foundation is starting to crack.</p>
 <p>NativeAOT does not allow runtime IL generation. Trimming strips members that Castle later needs. Cold-start benchmarks penalize the first-call reflection cost. And the diagnostics (when a setup matches nothing) surface at the first invocation, deep in test output, not at compile time where they belong.</p>
-<p><a href="https://github.com/thomhurst/TUnit/tree/main/TUnit.Mocks" target="_blank" rel="noopener external noreferrer">TUnit.Mocks</a> is the response. It&rsquo;s a <strong>standalone</strong>, source-generated mocking library shipping with the TUnit family. It depends on no test framework, runs against xUnit, NUnit, MSTest, or TUnit itself, and answers a question that&rsquo;s been sitting unasked for years: <em>what would mocking look like if you started over today, with Roslyn analyzers, source generators, and AOT as the baseline assumption?</em></p>
-<p>The official documentation is at <a href="https://tunit.dev/docs/writing-tests/mocking/" target="_blank" rel="noopener external noreferrer">tunit.dev/docs/writing-tests/mocking/</a>. Everything that follows is verified against the docs and the source in <a href="https://github.com/thomhurst/TUnit/tree/main/TUnit.Mocks" target="_blank" rel="noopener external noreferrer"><code>thomhurst/TUnit/TUnit.Mocks</code></a>.</p>
+<p><a href="https://github.com/thomhurst/TUnit/tree/main/src/TUnit.Mocks" target="_blank" rel="noopener external noreferrer">TUnit.Mocks</a> is the response. It&rsquo;s a <strong>standalone</strong>, source-generated mocking library shipping with the TUnit family. It depends on no test framework, runs against xUnit, NUnit, MSTest, or TUnit itself, and answers a question that&rsquo;s been sitting unasked for years: <em>what would mocking look like if you started over today, with Roslyn analyzers, source generators, and AOT as the baseline assumption?</em></p>
+<p>The official documentation is at <a href="https://tunit.dev/docs/writing-tests/mocking/" target="_blank" rel="noopener external noreferrer">tunit.dev/docs/writing-tests/mocking/</a>. Everything that follows is verified against the docs and the source in <a href="https://github.com/thomhurst/TUnit/tree/main/src/TUnit.Mocks" target="_blank" rel="noopener external noreferrer"><code>thomhurst/TUnit/TUnit.Mocks</code></a>.</p>
 
 
 
@@ -286,7 +288,7 @@ and DI lifetime traps that turn deterministic bugs into apparently flaky tests.<
 <h2 id="the-problem-nsubstitute-inherits"><a href="https://daily-devops.net/posts/tunit-mocks-source-generated/#the-problem-nsubstitute-inherits" title="The Problem NSubstitute Inherits">The Problem NSubstitute Inherits</a></h2>
 <p>NSubstitute does not have a SponsorLink problem. It has a different problem, and it shares it with every other library that depends on <code>Castle.DynamicProxy</code>.</p>
 <p><strong>AOT (Ahead-of-Time Compilation) compatibility.</strong> <code>Castle.DynamicProxy</code> calls <code>System.Reflection.Emit</code> to materialize proxy types at runtime. NativeAOT and any sufficiently aggressive trimming pass both refuse. The workaround is to keep the JIT alive, which defeats half the reason to ship AOT in the first place.</p>
-<p><strong>Expression-tree fragility.</strong> NSubstitute parses <code>sub.GetUser(Arg.Any&lt;int&gt;()).Returns(user)</code> using <code>Castle</code>-generated proxies that intercept the method call and walk the call site. When the method involves generic constraints, ref structs, in-parameters, or default interface methods, the interception either fails outright or silently produces a setup that matches nothing. The error, if it appears at all, surfaces during the first invocation.</p>
+<p><strong>Call-recording fragility.</strong> NSubstitute handles <code>sub.GetUser(Arg.Any&lt;int&gt;()).Returns(user)</code> using <code>Castle</code>-generated proxies that intercept the method call and record it, so that <code>.Returns()</code> can attach to the last recorded call. When the method involves generic constraints, ref structs, in-parameters, or default interface methods, the interception either fails outright or silently produces a setup that matches nothing. The error, if it appears at all, surfaces during the first invocation.</p>
 <p><strong>Cold-start cost.</strong> Each first substitute of a type pays a one-time IL emission cost, and every <code>.Returns()</code> allocates and resolves call specifications at runtime. On a CI cold cache, with thousands of tests, this adds real wall time. Not catastrophic, but visible.</p>
 <p><strong>Static abstract members.</strong> Interfaces with static abstract members (an increasingly common .NET pattern since C# 11) trigger <code>CS8920</code> when passed as a generic type parameter. <code>Substitute.For&lt;IFoo&gt;()</code> refuses to compile if <code>IFoo</code> has any. The library has no escape hatch.</p>
 <p>None of these are dealbreakers individually. Stacked together, they are the reason <code>NSubstitute</code> keeps showing up on issue trackers as a candidate for the next step.</p>
@@ -295,7 +297,7 @@ and DI lifetime traps that turn deterministic bugs into apparently flaky tests.<
 
 
 <h2 id="one-caveat-before-we-start-c-14--net-10"><a href="https://daily-devops.net/posts/tunit-mocks-source-generated/#one-caveat-before-we-start-c-14--net-10" title="One Caveat Before We Start: C# 14 / .NET 10">One Caveat Before We Start: C# 14 / .NET 10</a></h2>
-<p><code>TUnit.Mocks</code> requires <strong>C# 14 or later</strong> (<code>LangVersion</code> set to <code>14</code> or <code>preview</code>). The source generator emits <code>TM004</code> at compile time if it doesn&rsquo;t see it. The reason is the most ergonomic entry point uses C# 14 <em>static extension members</em>. If you&rsquo;re stuck on C# 12 or 13, you can still use the library, but you&rsquo;ll use the <code>Mock.Of&lt;T&gt;()</code> factory throughout instead of the <code>T.Mock()</code> syntax shown below.</p>
+<p><code>TUnit.Mocks</code> requires <strong>C# 14 or later</strong> (<code>LangVersion</code> set to <code>14</code> or <code>preview</code>). The source generator emits <code>TM004</code> at compile time if it doesn&rsquo;t see it. The reason is that the generated code uses C# 14 <em>extension members</em>. If you&rsquo;re stuck on C# 12 or 13, you can&rsquo;t use the library: <code>Mock.Of&lt;T&gt;()</code> needs the same generated code as the <code>T.Mock()</code> syntax shown below.</p>
 
 
 
@@ -314,12 +316,12 @@ and DI lifetime traps that turn deterministic bugs into apparently flaky tests.<
 </span></span><span class="line"><span class="cl"><span class="n">IUserService</span> <span class="n">svc</span> <span class="p">=</span> <span class="n">mock</span><span class="p">;</span>                  <span class="c1">// implicit cast, no .Object</span>
 </span></span><span class="line"><span class="cl"><span class="n">List</span><span class="p">&lt;</span><span class="n">IUserService</span><span class="p">&gt;</span> <span class="n">all</span> <span class="p">=</span> <span class="p">[</span><span class="n">mock</span><span class="p">];</span>          <span class="c1">// works in collections</span>
 </span></span><span class="line"><span class="cl"><span class="kt">var</span> <span class="n">processor</span> <span class="p">=</span> <span class="k">new</span> <span class="n">OrderProcessor</span><span class="p">(</span><span class="n">mock</span><span class="p">);</span> <span class="c1">// passes as parameter</span>
-</span></span></code></pre></div><p>For older language versions, multi-interface mocks, wrap mocks, delegate mocks, or interfaces with static abstract members, the factory variants on the <code>Mock</code> static class remain:</p>
+</span></span></code></pre></div><p>For multi-interface mocks, wrap mocks, delegate mocks, or the generated bridge for interfaces with static abstract members, the factory variants on the <code>Mock</code> static class remain:</p>
 <div class="highlight"><pre tabindex="0" class="chroma"><code class="language-csharp" data-lang="csharp"><span class="line"><span class="cl"><span class="kt">var</span> <span class="n">alt</span>    <span class="p">=</span> <span class="n">Mock</span><span class="p">.</span><span class="n">Of</span><span class="p">&lt;</span><span class="n">IUserService</span><span class="p">&gt;();</span>            <span class="c1">// equivalent to IUserService.Mock()</span>
 </span></span><span class="line"><span class="cl"><span class="kt">var</span> <span class="n">multi</span>  <span class="p">=</span> <span class="n">Mock</span><span class="p">.</span><span class="n">Of</span><span class="p">&lt;</span><span class="n">ILogger</span><span class="p">,</span> <span class="n">IDisposable</span><span class="p">&gt;();</span>    <span class="c1">// multi-interface (up to 4)</span>
 </span></span><span class="line"><span class="cl"><span class="kt">var</span> <span class="n">del</span>    <span class="p">=</span> <span class="n">Mock</span><span class="p">.</span><span class="n">OfDelegate</span><span class="p">&lt;</span><span class="n">Func</span><span class="p">&lt;</span><span class="kt">int</span><span class="p">,</span> <span class="kt">string</span><span class="p">&gt;&gt;();</span>
 </span></span><span class="line"><span class="cl"><span class="kt">var</span> <span class="kd">partial</span> <span class="p">=</span> <span class="n">Mock</span><span class="p">.</span><span class="n">Wrap</span><span class="p">(</span><span class="n">realService</span><span class="p">);</span>            <span class="c1">// wrap a real instance</span>
-</span></span></code></pre></div><p>Source: <a href="https://github.com/thomhurst/TUnit/blob/main/TUnit.Mocks/Mock.cs" target="_blank" rel="noopener external noreferrer"><code>Mock.cs</code></a>, <a href="https://github.com/thomhurst/TUnit/blob/main/TUnit.Mocks/MockOfT.cs" target="_blank" rel="noopener external noreferrer"><code>MockOfT.cs</code></a>.</p>
+</span></span></code></pre></div><p>Source: <a href="https://github.com/thomhurst/TUnit/blob/main/src/TUnit.Mocks/Mock.cs" target="_blank" rel="noopener external noreferrer"><code>Mock.cs</code></a>, <a href="https://github.com/thomhurst/TUnit/blob/main/src/TUnit.Mocks/MockOfT.cs" target="_blank" rel="noopener external noreferrer"><code>MockOfT.cs</code></a>.</p>
 
 
 
@@ -356,7 +358,7 @@ and DI lifetime traps that turn deterministic bugs into apparently flaky tests.<
 </span></span><span class="line"><span class="cl"><span class="n">mock</span><span class="p">.</span><span class="n">Delete</span><span class="p">(</span><span class="n">Any</span><span class="p">()).</span><span class="n">Throws</span><span class="p">(</span><span class="k">new</span> <span class="n">ArgumentException</span><span class="p">(</span><span class="s">&#34;bad id&#34;</span><span class="p">));</span>
 </span></span><span class="line"><span class="cl">
 </span></span><span class="line"><span class="cl"><span class="c1">// Callbacks</span>
-</span></span><span class="line"><span class="cl"><span class="n">mock</span><span class="p">.</span><span class="n">Process</span><span class="p">(</span><span class="n">Any</span><span class="p">()).</span><span class="n">Callback</span><span class="p">((</span><span class="kt">object?</span><span class="p">[]</span> <span class="n">args</span><span class="p">)</span> <span class="p">=&gt;</span> <span class="n">log</span><span class="p">.</span><span class="n">Add</span><span class="p">(</span><span class="n">args</span><span class="p">[</span><span class="m">0</span><span class="p">]!));</span>
+</span></span><span class="line"><span class="cl"><span class="n">mock</span><span class="p">.</span><span class="n">Process</span><span class="p">(</span><span class="n">Any</span><span class="p">()).</span><span class="n">Callback</span><span class="p">(</span><span class="n">arg</span> <span class="p">=&gt;</span> <span class="n">log</span><span class="p">.</span><span class="n">Add</span><span class="p">(</span><span class="n">arg</span><span class="p">));</span>
 </span></span><span class="line"><span class="cl">
 </span></span><span class="line"><span class="cl"><span class="c1">// Sequential behaviors: each .Then() advances the call counter</span>
 </span></span><span class="line"><span class="cl"><span class="n">mock</span><span class="p">.</span><span class="n">GetValue</span><span class="p">(</span><span class="n">Any</span><span class="p">())</span>
@@ -387,7 +389,7 @@ and DI lifetime traps that turn deterministic bugs into apparently flaky tests.<
 </span></span><span class="line"><span class="cl"><span class="n">mock</span><span class="p">.</span><span class="n">SetupAllProperties</span><span class="p">();</span>
 </span></span><span class="line"><span class="cl"><span class="n">mock</span><span class="p">.</span><span class="n">Object</span><span class="p">.</span><span class="n">Name</span> <span class="p">=</span> <span class="s">&#34;Alice&#34;</span><span class="p">;</span>
 </span></span><span class="line"><span class="cl"><span class="kt">var</span> <span class="n">name</span> <span class="p">=</span> <span class="n">mock</span><span class="p">.</span><span class="n">Object</span><span class="p">.</span><span class="n">Name</span><span class="p">;</span>  <span class="c1">// &#34;Alice&#34;</span>
-</span></span></code></pre></div><p>No NSubstitute equivalent ships at this fluency level.</p>
+</span></span></code></pre></div><p>NSubstitute covers getters with <code>.Returns()</code> and tracks property values by default, but it has no dedicated setter syntax like this.</p>
 
 
 
@@ -400,7 +402,7 @@ and DI lifetime traps that turn deterministic bugs into apparently flaky tests.<
 </span></span><span class="line"><span class="cl"><span class="n">mock</span><span class="p">.</span><span class="n">Delete</span><span class="p">(</span><span class="n">Any</span><span class="p">()).</span><span class="n">WasNeverCalled</span><span class="p">();</span>
 </span></span><span class="line"><span class="cl"><span class="n">mock</span><span class="p">.</span><span class="n">GetUser</span><span class="p">(</span><span class="m">42</span><span class="p">).</span><span class="n">WasCalled</span><span class="p">(</span><span class="n">Times</span><span class="p">.</span><span class="n">Once</span><span class="p">,</span> <span class="s">&#34;must run at startup&#34;</span><span class="p">);</span>  <span class="c1">// custom message</span>
 </span></span></code></pre></div><p><code>Times</code> carries the standard vocabulary (<code>Once</code>, <code>Never</code>, <code>AtLeastOnce</code>, <code>Exactly(n)</code>, <code>AtLeast(n)</code>, <code>AtMost(n)</code>, <code>Between(min, max)</code>).</p>
-<p>Cross-mock ordered verification is something I&rsquo;ve wanted in NSubstitute for years and never had cleanly:</p>
+<p>Cross-mock ordered verification exists in NSubstitute as <code>Received.InOrder</code>. Here it uses the same <code>.WasCalled()</code> chain as every other check:</p>
 <div class="highlight"><pre tabindex="0" class="chroma"><code class="language-csharp" data-lang="csharp"><span class="line"><span class="cl"><span class="n">Mock</span><span class="p">.</span><span class="n">VerifyInOrder</span><span class="p">(()</span> <span class="p">=&gt;</span>
 </span></span><span class="line"><span class="cl"><span class="p">{</span>
 </span></span><span class="line"><span class="cl">    <span class="n">mockLogger</span><span class="p">.</span><span class="n">Log</span><span class="p">(</span><span class="s">&#34;Starting&#34;</span><span class="p">).</span><span class="n">WasCalled</span><span class="p">();</span>
@@ -426,7 +428,7 @@ and DI lifetime traps that turn deterministic bugs into apparently flaky tests.<
 </span></span><span class="line"><span class="cl">
 </span></span><span class="line"><span class="cl"><span class="n">repo</span><span class="p">.</span><span class="n">VerifyAll</span><span class="p">();</span>           <span class="c1">// throws AggregateException if any setup unmet</span>
 </span></span><span class="line"><span class="cl"><span class="n">repo</span><span class="p">.</span><span class="n">VerifyNoOtherCalls</span><span class="p">();</span>
-</span></span></code></pre></div><p>Source: <a href="https://github.com/thomhurst/TUnit/blob/main/TUnit.Mocks/MockRepository.cs" target="_blank" rel="noopener external noreferrer"><code>MockRepository.cs</code></a>.</p>
+</span></span></code></pre></div><p>Source: <a href="https://github.com/thomhurst/TUnit/blob/main/src/TUnit.Mocks/MockRepository.cs" target="_blank" rel="noopener external noreferrer"><code>MockRepository.cs</code></a>.</p>
 <p><strong>Auto-mocking (recursive).</strong> In loose mode, methods returning interface types auto-return functional mocks. Reach them via <code>Mock.Get(obj)</code>:</p>
 <div class="highlight"><pre tabindex="0" class="chroma"><code class="language-csharp" data-lang="csharp"><span class="line"><span class="cl"><span class="kt">var</span> <span class="n">mock</span> <span class="p">=</span> <span class="n">IServiceA</span><span class="p">.</span><span class="n">Mock</span><span class="p">();</span>
 </span></span><span class="line"><span class="cl"><span class="kt">var</span> <span class="n">serviceB</span> <span class="p">=</span> <span class="n">mock</span><span class="p">.</span><span class="n">Object</span><span class="p">.</span><span class="n">GetServiceB</span><span class="p">();</span>   <span class="c1">// not null — an auto-mock</span>
@@ -478,21 +480,22 @@ and DI lifetime traps that turn deterministic bugs into apparently flaky tests.<
 
 <h2 id="what-generatemock-is-actually-for"><a href="https://daily-devops.net/posts/tunit-mocks-source-generated/#what-generatemock-is-actually-for" title="What [GenerateMock] Is Actually For">What <code>[GenerateMock]</code> Is Actually For</a></h2>
 <p>The <code>[assembly: GenerateMock(typeof(IFoo))]</code> attribute is <em>not</em> the normal entry point. Most types are picked up automatically when you call <code>T.Mock()</code> or <code>Mock.Of&lt;T&gt;()</code>. The attribute exists for one specific case: types with <strong>static abstract members</strong>. Those trigger <code>CS8920</code> (&ldquo;the interface has unresolved static abstract members&rdquo;) when used as a generic type parameter, and <code>Mock.Of&lt;IMyParseable&gt;()</code> refuses to compile — same wall NSubstitute hits.</p>
-<p>TUnit.Mocks&rsquo; workaround is to emit a <em>bridge interface</em> (suffixed <code>_Mockable</code>) with default implementations for the static abstract surface. You mock the bridge instead:</p>
+<p>TUnit.Mocks&rsquo; workaround is to emit a <em>bridge interface</em> (suffixed <code>Mockable</code>) with default implementations for the static abstract surface. You mock the bridge instead:</p>
 <div class="highlight"><pre tabindex="0" class="chroma"><code class="language-csharp" data-lang="csharp"><span class="line"><span class="cl"><span class="k">using</span> <span class="nn">TUnit.Mocks</span><span class="p">;</span>
 </span></span><span class="line"><span class="cl"><span class="na">
 </span></span></span><span class="line"><span class="cl"><span class="na">[assembly: GenerateMock(typeof(IMyParseable))]</span>
 </span></span><span class="line"><span class="cl">
-</span></span><span class="line"><span class="cl"><span class="kd">public</span> <span class="k">interface</span> <span class="nc">IMyParseable</span> <span class="p">:</span> <span class="n">IParsable</span><span class="p">&lt;</span><span class="n">IMyParseable</span><span class="p">&gt;</span>
+</span></span><span class="line"><span class="cl"><span class="kd">public</span> <span class="k">interface</span> <span class="nc">IMyParseable</span>
 </span></span><span class="line"><span class="cl"><span class="p">{</span>
+</span></span><span class="line"><span class="cl">    <span class="kd">static</span> <span class="kd">abstract</span> <span class="kt">string</span> <span class="n">CreateDefaultName</span><span class="p">();</span>
 </span></span><span class="line"><span class="cl">    <span class="kt">string</span> <span class="n">Format</span><span class="p">();</span>
 </span></span><span class="line"><span class="cl"><span class="p">}</span>
 </span></span><span class="line"><span class="cl">
 </span></span><span class="line"><span class="cl"><span class="c1">// In your test:</span>
-</span></span><span class="line"><span class="cl"><span class="kt">var</span> <span class="n">mock</span> <span class="p">=</span> <span class="n">Mock</span><span class="p">.</span><span class="n">Of</span><span class="p">&lt;</span><span class="n">TUnit_Mocks_Tests_IMyParseable_Mockable</span><span class="p">&gt;();</span>
+</span></span><span class="line"><span class="cl"><span class="kt">var</span> <span class="n">mock</span> <span class="p">=</span> <span class="n">Mock</span><span class="p">.</span><span class="n">Of</span><span class="p">&lt;</span><span class="n">IMyParseableMockable</span><span class="p">&gt;();</span>
 </span></span><span class="line"><span class="cl"><span class="n">mock</span><span class="p">.</span><span class="n">Format</span><span class="p">().</span><span class="n">Returns</span><span class="p">(</span><span class="s">&#34;formatted&#34;</span><span class="p">);</span>
 </span></span></code></pre></div><p>This is one of the very few places in the API where the source-generation model leaks into the test code. For 99% of types, you never see the attribute at all. NSubstitute has no equivalent. If your interface uses static abstract members, you&rsquo;re either rewriting the interface or wrapping it.</p>
-<p>Source: <a href="https://github.com/thomhurst/TUnit/blob/main/TUnit.Mocks/GenerateMockAttribute.cs" target="_blank" rel="noopener external noreferrer"><code>GenerateMockAttribute.cs</code></a>.</p>
+<p>Source: <a href="https://github.com/thomhurst/TUnit/blob/main/src/TUnit.Mocks/GenerateMockAttribute.cs" target="_blank" rel="noopener external noreferrer"><code>GenerateMockAttribute.cs</code></a>.</p>
 
 
 
@@ -516,17 +519,17 @@ and DI lifetime traps that turn deterministic bugs into apparently flaky tests.<
 </span></span><span class="line"><span class="cl">
 </span></span><span class="line"><span class="cl"><span class="n">mock</span><span class="p">.</span><span class="n">GetUser</span><span class="p">(</span><span class="m">42</span><span class="p">).</span><span class="n">WasCalled</span><span class="p">(</span><span class="n">Times</span><span class="p">.</span><span class="n">Once</span><span class="p">);</span>
 </span></span><span class="line"><span class="cl"><span class="n">mock</span><span class="p">.</span><span class="n">Save</span><span class="p">(</span><span class="n">Any</span><span class="p">()).</span><span class="n">WasNeverCalled</span><span class="p">();</span>
-</span></span></code></pre></div><p>Roughly half the syntactic noise vanishes — partly because the <code>Arg.</code> prefix is gone, partly because raw values match exactly without <code>Arg.Is(...)</code>. Where the two diverge in capability (and where TUnit.Mocks pulls ahead) is the framework surface: strict mode, repositories, state machines, wrap mocks, <code>VerifyInOrder</code>, property mocking. Those translate as feature <em>additions</em>, not API changes.</p>
+</span></span></code></pre></div><p>Roughly half the syntactic noise vanishes — partly because the <code>Arg.</code> prefix is gone, partly because raw values match exactly without <code>Arg.Is(...)</code>. Where the two diverge in capability (and where TUnit.Mocks pulls ahead) is the framework surface: strict mode, repositories, state machines, dedicated setter setup. Those translate as feature <em>additions</em>, not API changes.</p>
 
 
 
 
 <h2 id="where-it-still-hurts"><a href="https://daily-devops.net/posts/tunit-mocks-source-generated/#where-it-still-hurts" title="Where It Still Hurts">Where It Still Hurts</a></h2>
 <p>I want to be honest about where this is not yet drop-in.</p>
-<p><strong>C# 14 requirement.</strong> If you&rsquo;re stuck on C# 12 or 13, <code>T.Mock()</code> and extension-property setup are off the table. You can still use <code>Mock.Of&lt;T&gt;()</code> and most features, but the ergonomic gap closes.</p>
+<p><strong>C# 14 requirement.</strong> If you&rsquo;re stuck on C# 12 or 13, the library is off the table. <code>Mock.Of&lt;T&gt;()</code> does not help, because the generated setup code needs C# 14 as well.</p>
 <p><strong>Maturity gap.</strong> NSubstitute has a decade of edge cases catalogued in issues and Stack Overflow answers. <code>TUnit.Mocks</code> is much newer. When a setup behaves unexpectedly, the search results are sparse. This will close with time.</p>
-<p><strong>Generator diagnostics.</strong> The source generator surfaces some errors cleanly (missing factory, wrong type, language version). Others — especially around complex generic constraints — show up as compile errors on the <em>generated</em> code. Read the generated file in <code>obj/Generated/</code>; it&rsquo;s the fastest way to understand what the generator decided to emit.</p>
-<p><strong>Wrap mocks need virtual members.</strong> <code>Mock.Wrap&lt;T&gt;(instance)</code> requires <code>T</code> to be non-sealed with virtual members the generator can override. Sealed classes (including most records with bodies) can&rsquo;t be wrapped. NSubstitute hits the same wall.</p>
+<p><strong>Generator diagnostics.</strong> The source generator surfaces some errors cleanly (missing factory, wrong type, language version). Others — especially around complex generic constraints — show up as compile errors on the <em>generated</em> code. Set <code>EmitCompilerGeneratedFiles</code> to <code>true</code> and read the generated file in <code>obj/&lt;Configuration&gt;/&lt;TargetFramework&gt;/generated/</code>; it&rsquo;s the fastest way to understand what the generator decided to emit.</p>
+<p><strong>Wrap mocks need virtual members.</strong> <code>Mock.Wrap&lt;T&gt;(instance)</code> requires <code>T</code> to be non-sealed with virtual members the generator can override. Sealed classes can&rsquo;t be wrapped, and neither can records, sealed or not. NSubstitute hits the same wall with sealed classes.</p>
 <p><strong>Ecosystem.</strong> Libraries that ship <code>NSubstitute.Extensions</code> or test helpers built on its argument matchers won&rsquo;t transparently work. Migration is per-test, not per-project.</p>
 
 
@@ -535,7 +538,7 @@ and DI lifetime traps that turn deterministic bugs into apparently flaky tests.<
 <h2 id="a-realistic-migration-path"><a href="https://daily-devops.net/posts/tunit-mocks-source-generated/#a-realistic-migration-path" title="A Realistic Migration Path">A Realistic Migration Path</a></h2>
 <p>This is what worked on the project I tried it on.</p>
 <ol>
-<li><strong>Bump <code>LangVersion</code> to <code>14</code> first.</strong> Without it, you get TM004 and the most useful syntax is locked.</li>
+<li><strong>Bump <code>LangVersion</code> to <code>14</code> first.</strong> Without it, the build fails and none of the syntax is available.</li>
 <li><strong>Add <code>TUnit.Mocks</code> alongside <code>NSubstitute</code>.</strong> Both coexist across fixtures. Don&rsquo;t mix them within a single test file — the cognitive cost is real even though the technical conflict is small.</li>
 <li><strong>Migrate new tests first.</strong> Anything written from scratch uses <code>T.Mock()</code>. Old tests stay on NSubstitute until they break.</li>
 <li><strong>Migrate by fixture, not by file.</strong> One library per test class.</li>
@@ -548,7 +551,7 @@ and DI lifetime traps that turn deterministic bugs into apparently flaky tests.<
 
 
 <h2 id="when-to-stay-on-nsubstitute"><a href="https://daily-devops.net/posts/tunit-mocks-source-generated/#when-to-stay-on-nsubstitute" title="When to Stay on NSubstitute">When to Stay on NSubstitute</a></h2>
-<p>Don&rsquo;t migrate just because something is new. If the test suite is in maintenance mode and nobody&rsquo;s touching it, the cost outweighs the benefit. Same if you can&rsquo;t move to C# 14 yet: the ergonomic gap closes hard without static extension members and extension properties. And if CI depends heavily on <code>NSubstitute.Analyzers</code> rules, verify the TUnit.Mocks analyzer coverage first. The rule sets differ, and losing existing guardrails by accident is a bad trade.</p>
+<p>Don&rsquo;t migrate just because something is new. If the test suite is in maintenance mode and nobody&rsquo;s touching it, the cost outweighs the benefit. Same if you can&rsquo;t move to C# 14 yet: TUnit.Mocks does not build with an older language version. And if CI depends heavily on <code>NSubstitute.Analyzers</code> rules, verify the TUnit.Mocks analyzer coverage first. The rule sets differ, and losing existing guardrails by accident is a bad trade.</p>
 
 
 
@@ -617,7 +620,7 @@ and DI lifetime traps that turn deterministic bugs into apparently flaky tests.<
 
 <h2 id="where-tunit-fits"><a href="https://daily-devops.net/posts/tunit-ai-coding-agents/#where-tunit-fits" title="Where TUnit Fits">Where TUnit Fits</a></h2>
 <p><a href="https://tunit.dev/" target="_blank" rel="noopener external noreferrer">TUnit</a> is a .NET testing framework built on Roslyn source generators and <code>Microsoft.Testing.Platform</code>. I reach for it in AI-assisted workflows not because of benchmarks, but because its design choices address the actual failure modes I keep running into.</p>
-<p>The first is <strong>compile-time test discovery</strong>. TUnit generates the test catalog at build time, not runtime. If a test disappears because an agent refactored it away (<code>[Test]</code> attribute gone, method renamed, class restructured), you find out at <code>dotnet build</code>. Not after a green CI run that silently covered nothing. That single shift in when problems surface makes a real practical difference when you&rsquo;re merging fast.</p>
+<p>The first is <strong>compile-time test discovery</strong>. TUnit generates the test catalog at build time, not runtime. If an agent strips <code>[Test]</code> from a public method in a class that still has other tests, analyzer rule <code>TUnit0014</code> warns at <code>dotnet build</code>. If it renames a test that <code>[DependsOn(nameof(...))]</code> references, the build fails. A test that is deleted outright still disappears without a diagnostic, so also set <code>--minimum-expected-tests</code> in CI. That single shift in when problems surface makes a real practical difference when you&rsquo;re merging fast.</p>
 <p>The second is <code>[DependsOn]</code>, which lets you express ordering assumptions explicitly rather than leaving them implicit in fixture setup:</p>
 <div class="highlight"><pre tabindex="0" class="chroma"><code class="language-csharp" data-lang="csharp"><span class="line"><span class="cl"><span class="kd">public</span> <span class="k">class</span> <span class="nc">OrderServiceTests</span>
 </span></span><span class="line"><span class="cl"><span class="p">{</span>
@@ -647,7 +650,7 @@ and DI lifetime traps that turn deterministic bugs into apparently flaky tests.<
 
 
 <h2 id="what-tunit-still-cant-do"><a href="https://daily-devops.net/posts/tunit-ai-coding-agents/#what-tunit-still-cant-do" title="What TUnit Still Can&rsquo;t Do">What TUnit Still Can&rsquo;t Do</a></h2>
-<p>None of this fixes the original problem. If I ask an agent to generate tests for an implementation it also generated, I&rsquo;ll get a test suite that&rsquo;s consistent with the code and tests the happy path. TUnit will run those tests faithfully and report green. Compile-time discovery doesn&rsquo;t make bad tests good. It just prevents tests from silently disappearing.</p>
+<p>None of this fixes the original problem. If I ask an agent to generate tests for an implementation it also generated, I&rsquo;ll get a test suite that&rsquo;s consistent with the code and tests the happy path. TUnit will run those tests faithfully and report green. Compile-time discovery doesn&rsquo;t make bad tests good. It just makes it harder for tests to disappear silently.</p>
 <p>The edge cases still have to come from somewhere. The scenario where the cache is cold and the fallback throws. The concurrent update that corrupts state. The record that arrived in an unexpected status. Those tests come from knowing what actually breaks: from experience, from incident post-mortems, from the kind of system knowledge that doesn&rsquo;t live in a prompt.</p>
 <p>Mutation testing is one way to pressure-test what you have. <a href="https://daily-devops.net/posts/tests-are-lying/">&ldquo;Your Tests Are Lying&rdquo;</a> covers the approach in detail. The short version: if removing a line of business logic doesn&rsquo;t make any test fail, that logic was never really being tested, regardless of how many tests you have or which framework runs them.</p>
 
@@ -661,7 +664,7 @@ and DI lifetime traps that turn deterministic bugs into apparently flaky tests.<
 <p>The productivity gains from AI coding agents are real. So is the cost. You&rsquo;re shipping more code. Some of it is wrong. The wrong parts get through review because they look right, and the tests pass because they were generated by the same agent that generated the implementation, so of course they agree.</p>
 <p>That&rsquo;s what AI drift looks like. Not dramatic, not obvious. Just a slow accumulation of code that&rsquo;s never quite been tested for the things that actually break.</p>
 <p>The hard questions don&rsquo;t disappear just because an agent answered the easy ones. What happens when the cache is cold and the fallback throws? What if two requests modify the same record simultaneously? What if the record arrived in a state the happy-path test never set up? Those questions don&rsquo;t appear in a prompt. They appear in production, at the worst possible time.</p>
-<p>TUnit doesn&rsquo;t solve that. But it makes the infrastructure honest: tests that can&rsquo;t disappear quietly, assumptions that have to be declared, concurrency that surfaces on your laptop instead of in production. That&rsquo;s the environment you want when you&rsquo;re moving fast and you know your discipline is the thing under pressure.</p>
+<p>TUnit doesn&rsquo;t solve that. But it makes the infrastructure honest: tests that are harder to lose quietly, assumptions that have to be declared, concurrency that surfaces on your laptop instead of in production. That&rsquo;s the environment you want when you&rsquo;re moving fast and you know your discipline is the thing under pressure.</p>
 <p>The happy path tests aren&rsquo;t enough. You already know that, which is probably why you&rsquo;re reading this.</p>
 ]]></content:encoded>
       <enclosure url="https://daily-devops.net/images/testing.png" type="image/png" length="138806"/>
@@ -715,7 +718,7 @@ and DI lifetime traps that turn deterministic bugs into apparently flaky tests.<
 </span></span><span class="line"><span class="cl">    <span class="kd">public</span> <span class="kd">static</span> <span class="n">TimeProvider</span> <span class="n">System</span> <span class="p">{</span> <span class="k">get</span><span class="p">;</span> <span class="p">}</span>
 </span></span><span class="line"><span class="cl">
 </span></span><span class="line"><span class="cl">    <span class="kd">public</span> <span class="k">virtual</span> <span class="n">DateTimeOffset</span> <span class="n">GetUtcNow</span><span class="p">();</span>
-</span></span><span class="line"><span class="cl">    <span class="kd">public</span> <span class="k">virtual</span> <span class="n">DateTimeOffset</span> <span class="n">GetLocalNow</span><span class="p">();</span>
+</span></span><span class="line"><span class="cl">    <span class="kd">public</span> <span class="n">DateTimeOffset</span> <span class="n">GetLocalNow</span><span class="p">();</span>
 </span></span><span class="line"><span class="cl">    <span class="kd">public</span> <span class="k">virtual</span> <span class="n">TimeZoneInfo</span> <span class="n">LocalTimeZone</span> <span class="p">{</span> <span class="k">get</span><span class="p">;</span> <span class="p">}</span>
 </span></span><span class="line"><span class="cl">    <span class="kd">public</span> <span class="k">virtual</span> <span class="kt">long</span> <span class="n">GetTimestamp</span><span class="p">();</span>
 </span></span><span class="line"><span class="cl">    <span class="kd">public</span> <span class="k">virtual</span> <span class="kt">long</span> <span class="n">TimestampFrequency</span> <span class="p">{</span> <span class="k">get</span><span class="p">;</span> <span class="p">}</span>
@@ -772,17 +775,17 @@ and DI lifetime traps that turn deterministic bugs into apparently flaky tests.<
 <p>Consider a retry policy with exponential backoff:</p>
 <div class="highlight"><pre tabindex="0" class="chroma"><code class="language-csharp" data-lang="csharp"><span class="line"><span class="cl"><span class="kd">public</span> <span class="kd">async</span> <span class="n">Task</span> <span class="n">RetryAsync</span><span class="p">(</span><span class="n">Func</span><span class="p">&lt;</span><span class="n">Task</span><span class="p">&gt;</span> <span class="n">operation</span><span class="p">,</span> <span class="n">TimeProvider</span> <span class="n">time</span><span class="p">)</span>
 </span></span><span class="line"><span class="cl"><span class="p">{</span>
-</span></span><span class="line"><span class="cl">    <span class="k">for</span> <span class="p">(</span><span class="kt">int</span> <span class="n">attempt</span> <span class="p">=</span> <span class="m">0</span><span class="p">;</span> <span class="n">attempt</span> <span class="p">&lt;</span> <span class="m">3</span><span class="p">;</span> <span class="n">attempt</span><span class="p">++)</span>
+</span></span><span class="line"><span class="cl">    <span class="k">for</span> <span class="p">(</span><span class="kt">int</span> <span class="n">attempt</span> <span class="p">=</span> <span class="m">0</span><span class="p">;</span> <span class="p">;</span> <span class="n">attempt</span><span class="p">++)</span>
 </span></span><span class="line"><span class="cl">    <span class="p">{</span>
 </span></span><span class="line"><span class="cl">        <span class="k">try</span>
 </span></span><span class="line"><span class="cl">        <span class="p">{</span>
 </span></span><span class="line"><span class="cl">            <span class="k">await</span> <span class="n">operation</span><span class="p">();</span>
 </span></span><span class="line"><span class="cl">            <span class="k">return</span><span class="p">;</span>
 </span></span><span class="line"><span class="cl">        <span class="p">}</span>
-</span></span><span class="line"><span class="cl">        <span class="k">catch</span>
+</span></span><span class="line"><span class="cl">        <span class="k">catch</span> <span class="k">when</span> <span class="p">(</span><span class="n">attempt</span> <span class="p">&lt;</span> <span class="m">3</span><span class="p">)</span>
 </span></span><span class="line"><span class="cl">        <span class="p">{</span>
 </span></span><span class="line"><span class="cl">            <span class="kt">var</span> <span class="n">delay</span> <span class="p">=</span> <span class="n">TimeSpan</span><span class="p">.</span><span class="n">FromSeconds</span><span class="p">(</span><span class="n">Math</span><span class="p">.</span><span class="n">Pow</span><span class="p">(</span><span class="m">2</span><span class="p">,</span> <span class="n">attempt</span><span class="p">));</span>
-</span></span><span class="line"><span class="cl">            <span class="k">await</span> <span class="n">Task</span><span class="p">.</span><span class="n">Delay</span><span class="p">(</span><span class="n">delay</span><span class="p">,</span> <span class="n">time</span><span class="p">.</span><span class="n">CreateCancellationTokenSource</span><span class="p">(</span><span class="n">delay</span><span class="p">).</span><span class="n">Token</span><span class="p">);</span>
+</span></span><span class="line"><span class="cl">            <span class="k">await</span> <span class="n">Task</span><span class="p">.</span><span class="n">Delay</span><span class="p">(</span><span class="n">delay</span><span class="p">,</span> <span class="n">time</span><span class="p">);</span>
 </span></span><span class="line"><span class="cl">        <span class="p">}</span>
 </span></span><span class="line"><span class="cl">    <span class="p">}</span>
 </span></span><span class="line"><span class="cl"><span class="p">}</span>
@@ -799,7 +802,8 @@ and DI lifetime traps that turn deterministic bugs into apparently flaky tests.<
 </span></span><span class="line"><span class="cl"><span class="n">fakeTime</span><span class="p">.</span><span class="n">Advance</span><span class="p">(</span><span class="n">TimeSpan</span><span class="p">.</span><span class="n">FromSeconds</span><span class="p">(</span><span class="m">2</span><span class="p">));</span>  <span class="c1">// trigger second retry</span>
 </span></span><span class="line"><span class="cl"><span class="n">fakeTime</span><span class="p">.</span><span class="n">Advance</span><span class="p">(</span><span class="n">TimeSpan</span><span class="p">.</span><span class="n">FromSeconds</span><span class="p">(</span><span class="m">4</span><span class="p">));</span>  <span class="c1">// trigger third retry</span>
 </span></span><span class="line"><span class="cl">
-</span></span><span class="line"><span class="cl"><span class="k">await</span> <span class="n">retryTask</span><span class="p">;</span>
+</span></span><span class="line"><span class="cl"><span class="c1">// the operation never succeeds, so the last exception surfaces</span>
+</span></span><span class="line"><span class="cl"><span class="k">await</span> <span class="n">Assert</span><span class="p">.</span><span class="n">ThrowsAnyAsync</span><span class="p">&lt;</span><span class="n">Exception</span><span class="p">&gt;(()</span> <span class="p">=&gt;</span> <span class="n">retryTask</span><span class="p">);</span>
 </span></span></code></pre></div><p>Testing retry logic without real waits. No <code>Task.Delay(100)</code> hacks in tests, no thread sleep, no 30-second test suites.</p>
 
 
@@ -810,7 +814,7 @@ and DI lifetime traps that turn deterministic bugs into apparently flaky tests.<
 <ul>
 <li><code>CancellationTokenSource(TimeSpan)</code>: accepts a <code>TimeProvider</code> constructor overload</li>
 <li><code>PeriodicTimer</code>: controllable via <code>FakeTimeProvider</code> when time is advanced</li>
-<li>Cancellation-based delays: make waits testable by passing <code>timeProvider.CreateCancellationTokenSource(delay).Token</code> to <code>Task.Delay</code></li>
+<li><code>Task.Delay</code> and <code>Task.WaitAsync</code>: accept a <code>TimeProvider</code>, for example <code>Task.Delay(delay, timeProvider)</code></li>
 </ul>
 <p>If you use any of these in tested code and still use <code>DateTime.UtcNow</code> directly, you have inconsistent time abstraction in the same codebase.</p>
 
@@ -849,13 +853,12 @@ and DI lifetime traps that turn deterministic bugs into apparently flaky tests.<
 <p>Sometimes you cannot easily restructure the class to accept <code>TimeProvider</code> via constructor injection (legacy code, sealed classes, static methods). In these cases:</p>
 <div class="highlight"><pre tabindex="0" class="chroma"><code class="language-csharp" data-lang="csharp"><span class="line"><span class="cl"><span class="kd">public</span> <span class="kd">static</span> <span class="k">class</span> <span class="nc">TimeContext</span>
 </span></span><span class="line"><span class="cl"><span class="p">{</span>
-</span></span><span class="line"><span class="cl"><span class="na">    [ThreadStatic]</span>
-</span></span><span class="line"><span class="cl">    <span class="kd">private</span> <span class="kd">static</span> <span class="n">TimeProvider</span><span class="p">?</span> <span class="n">_current</span><span class="p">;</span>
+</span></span><span class="line"><span class="cl">    <span class="kd">private</span> <span class="kd">static</span> <span class="k">readonly</span> <span class="n">AsyncLocal</span><span class="p">&lt;</span><span class="n">TimeProvider</span><span class="p">?&gt;</span> <span class="n">_current</span> <span class="p">=</span> <span class="k">new</span><span class="p">();</span>
 </span></span><span class="line"><span class="cl">
 </span></span><span class="line"><span class="cl">    <span class="kd">public</span> <span class="kd">static</span> <span class="n">TimeProvider</span> <span class="n">Current</span>
 </span></span><span class="line"><span class="cl">    <span class="p">{</span>
-</span></span><span class="line"><span class="cl">        <span class="k">get</span> <span class="p">=&gt;</span> <span class="n">_current</span> <span class="p">??</span> <span class="n">TimeProvider</span><span class="p">.</span><span class="n">System</span><span class="p">;</span>
-</span></span><span class="line"><span class="cl">        <span class="k">set</span> <span class="p">=&gt;</span> <span class="n">_current</span> <span class="p">=</span> <span class="k">value</span><span class="p">;</span>
+</span></span><span class="line"><span class="cl">        <span class="k">get</span> <span class="p">=&gt;</span> <span class="n">_current</span><span class="p">.</span><span class="n">Value</span> <span class="p">??</span> <span class="n">TimeProvider</span><span class="p">.</span><span class="n">System</span><span class="p">;</span>
+</span></span><span class="line"><span class="cl">        <span class="k">set</span> <span class="p">=&gt;</span> <span class="n">_current</span><span class="p">.</span><span class="n">Value</span> <span class="p">=</span> <span class="k">value</span><span class="p">;</span>
 </span></span><span class="line"><span class="cl">    <span class="p">}</span>
 </span></span><span class="line"><span class="cl"><span class="p">}</span>
 </span></span></code></pre></div><p>Set <code>TimeContext.Current</code> to a <code>FakeTimeProvider</code> at test setup, reset it in teardown. Not as clean as injection, but eliminates the hidden <code>DateTime.UtcNow</code> dependency without full restructuring.</p>
@@ -2201,7 +2204,11 @@ Three tools won by being honest: Aspire exposed topology, TUnit killed flaky tes
 <h2 id="making-complexity-visible-not-optional"><a href="https://daily-devops.net/posts/dotnet-2025-year-in-review/#making-complexity-visible-not-optional" title="Making Complexity Visible, Not Optional">Making Complexity Visible, Not Optional</a></h2>
 <p>The pattern I kept seeing in 2025: tools that actually mattered forced you to deal with reality instead of pretending it away. Topology. Concurrency. Dependency lifecycles. Infrastructure behavior. The messy stuff we&rsquo;ve been hiding behind &ldquo;convenience&rdquo; layers for years, just postponing production incidents.</p>
 <p>Aspire, TUnit, Testcontainers. Three different problems. One consistent theme: show me what&rsquo;s actually happening.</p>
-<p>.NET Aspire: Beyond the Azure Narrative</p>
+
+
+
+
+<h2 id="net-aspire-beyond-the-azure-narrative"><a href="https://daily-devops.net/posts/dotnet-2025-year-in-review/#net-aspire-beyond-the-azure-narrative" title=".NET Aspire: Beyond the Azure Narrative">.NET Aspire: Beyond the Azure Narrative</a></h2>
 <p>Most people look at Aspire and see Azure tooling. That&rsquo;s reading it wrong. It&rsquo;s worth correcting because it misses what actually changed in 2025.</p>
 <p>I watched teams use Aspire in ways that had nothing to do with Azure. Polyglot systems where only the orchestration layer was .NET. Existing containerized services that got wired in without rewrites. Self-hosted infrastructure, alternative cloud providers, Docker on a developer&rsquo;s laptop. Hybrid setups where Aspire was just the coordination layer, not the runtime.</p>
 <p>What makes this work is that Aspire isn&rsquo;t really about deployment targets. It&rsquo;s about making system intent explicit.</p>
@@ -2230,9 +2237,10 @@ Three tools won by being honest: Aspire exposed topology, TUnit killed flaky tes
 <div class="highlight"><pre tabindex="0" class="chroma"><code class="language-csharp" data-lang="csharp"><span class="line"><span class="cl"><span class="kd">public</span> <span class="kd">sealed</span> <span class="k">class</span> <span class="nc">FeatureFlagTests</span>
 </span></span><span class="line"><span class="cl"><span class="p">{</span>
 </span></span><span class="line"><span class="cl"><span class="na">    [Test]</span>
+</span></span><span class="line"><span class="cl"><span class="na">    [MatrixDataSource]</span>
 </span></span><span class="line"><span class="cl">    <span class="kd">public</span> <span class="kd">async</span> <span class="n">Task</span> <span class="n">Request_is_processed_correctly</span><span class="p">(</span>
-</span></span><span class="line"><span class="cl"><span class="na">        [Values(true, false)]</span> <span class="kt">bool</span> <span class="n">featureEnabled</span><span class="p">,</span>
-</span></span><span class="line"><span class="cl"><span class="na">        [Values(&#34;Free&#34;, &#34;Premium&#34;)]</span> <span class="kt">string</span> <span class="n">tenantType</span><span class="p">)</span>
+</span></span><span class="line"><span class="cl"><span class="na">        [Matrix(true, false)]</span> <span class="kt">bool</span> <span class="n">featureEnabled</span><span class="p">,</span>
+</span></span><span class="line"><span class="cl"><span class="na">        [Matrix(&#34;Free&#34;, &#34;Premium&#34;)]</span> <span class="kt">string</span> <span class="n">tenantType</span><span class="p">)</span>
 </span></span><span class="line"><span class="cl">    <span class="p">{</span>
 </span></span><span class="line"><span class="cl">        <span class="k">await</span> <span class="k">using</span> <span class="nn">var</span> <span class="n">system</span> <span class="p">=</span> <span class="k">await</span> <span class="n">TestSystem</span>
 </span></span><span class="line"><span class="cl">            <span class="p">.</span><span class="n">CreateAsync</span><span class="p">(</span><span class="n">featureEnabled</span><span class="p">,</span> <span class="n">tenantType</span><span class="p">);</span>
@@ -2319,10 +2327,10 @@ Three tools won by being honest: Aspire exposed topology, TUnit killed flaky tes
       <title>.NET 10 Testing: The Test Runner Finally Works</title>
       <pubDate>Thu, 20 Nov 2025 17:00:00 +0100</pubDate>
       <dc:creator>Martin Stühmer</dc:creator>
-      <description>.NET 10 replaces VSTest with Microsoft.Testing.Platform, bringing SDK-integrated testing with faster discovery, consistent behavior across environments, and explicit configuration contracts. But it requires .NET 10, breaks old test adapters, and demands CI pipeline discipline. Here’s what actually changes, who should migrate now, and who should wait.</description>
+      <description>.NET 10 lets you replace VSTest with Microsoft.Testing.Platform, bringing SDK-integrated testing with faster discovery, consistent behavior across environments, and explicit configuration contracts. But the new dotnet test mode requires the .NET 10 SDK, breaks old test adapters, and demands CI pipeline discipline. Here’s what actually changes, who should migrate now, and who should wait.</description>
       <content:encoded><![CDATA[<p>Microsoft just did something unusual: <em>they fixed a problem before most people realized they had it.</em></p>
 <p>For years, <code>dotnet test</code> wasn&rsquo;t really a test runner—it was actually just a wrapper around <code>vstest.console.exe</code>, a legacy artifact from the pre-.NET-Core era that Microsoft couldn&rsquo;t quite kill. It worked, mostly, if you didn&rsquo;t think too hard about why your tests sometimes behaved differently in Visual Studio than in GitHub Actions, or why test discovery occasionally took longer than the tests themselves.</p>
-<p>With .NET 10, Microsoft has finally integrated testing directly into the SDK through <strong>Microsoft.Testing.Platform (MTP)</strong>. The old VSTest infrastructure is now out. The new system runs tests in-process, unifies behavior across environments, and—this is actually the important part—finally respects your configuration files.</p>
+<p>With .NET 10, Microsoft has finally integrated testing directly into the SDK through <strong>Microsoft.Testing.Platform (MTP)</strong>. The old VSTest infrastructure is still the default, but you can now opt out of it. The new system runs tests in-process, unifies behavior across environments, and—this is actually the important part—finally respects your configuration files.</p>
 <p>There&rsquo;s a catch, of course. There always is.</p>
 
 
@@ -2331,14 +2339,14 @@ Three tools won by being honest: Aspire exposed topology, TUnit killed flaky tes
 <h2 id="from-test-wrapper-to-test-platform"><a href="https://daily-devops.net/posts/dotnet-10-testing/#from-test-wrapper-to-test-platform" title="From Test Wrapper to Test Platform">From Test Wrapper to Test Platform</a></h2>
 <p>Running tests in .NET used to mean choosing a framework—<a href="https://xunit.net/" target="_blank" rel="noopener external noreferrer">xUnit</a>, <a href="https://nunit.org/" target="_blank" rel="noopener external noreferrer">NUnit</a>, <a href="https://learn.microsoft.com/en-us/dotnet/core/testing/unit-testing-with-mstest" target="_blank" rel="noopener external noreferrer">MSTest</a>, or the newer <a href="https://tunit.dev/" target="_blank" rel="noopener external noreferrer">TUnit</a>—and then essentially just hoping <code>dotnet test</code> could somehow figure out how to talk to it. Each framework had its own test adapter. Each adapter had its own quirks. Your CI pipeline basically just crossed its fingers and hoped for green checkmarks.</p>
 <p>The result? Test execution that varied subtly between your laptop, your colleague&rsquo;s laptop, and the build server. Debugging test failures meant first figuring out <em>which version of which adapter was running where</em>.</p>
-<p>Microsoft.Testing.Platform changes that architecture. Instead of spawning separate processes and negotiating through adapters, MTP embeds the test runner directly into the SDK. Discovery, execution, and reporting now follow a single, predictable path. Tests run in-process. The CLI is cleaner. The performance is measurably better in projects with large test suites.</p>
+<p>Microsoft.Testing.Platform changes that architecture. Instead of spawning separate processes and negotiating through adapters, MTP embeds the test runner directly into each test project, which becomes a regular executable. Discovery, execution, and reporting now follow a single, predictable path. Tests run in-process. The CLI is cleaner. The performance is measurably better in projects with large test suites.</p>
 <p>Enabling it requires exactly four lines in your <code>global.json</code>:</p>
 <div class="highlight"><pre tabindex="0" class="chroma"><code class="language-json" data-lang="json"><span class="line"><span class="cl"><span class="p">{</span>
 </span></span><span class="line"><span class="cl">  <span class="nt">&#34;test&#34;</span><span class="p">:</span> <span class="p">{</span>
 </span></span><span class="line"><span class="cl">    <span class="nt">&#34;runner&#34;</span><span class="p">:</span> <span class="s2">&#34;Microsoft.Testing.Platform&#34;</span>
 </span></span><span class="line"><span class="cl">  <span class="p">}</span>
 </span></span><span class="line"><span class="cl"><span class="p">}</span>
-</span></span></code></pre></div><p>No SDK pinning required. No complicated setup. Just those four lines, and .NET 10 switches to the new test engine automatically.</p>
+</span></span></code></pre></div><p>No SDK pinning required. No complicated setup. Just those four lines, and .NET 10 switches to the new test engine. xUnit v3 and TUnit projects are ready as they are; MSTest and NUnit projects must also set <code>EnableMSTestRunner</code> or <code>EnableNUnitRunner</code> to <code>true</code> and <code>&lt;OutputType&gt;Exe&lt;/OutputType&gt;</code> (projects based on <code>MSTest.Sdk</code> already do).</p>
 <p>The simplicity is almost suspicious.</p>
 
 
@@ -2348,7 +2356,7 @@ Three tools won by being honest: Aspire exposed topology, TUnit killed flaky tes
 <p>Let&rsquo;s be specific. MTP isn&rsquo;t magic—it&rsquo;s engineering. Here&rsquo;s what changes when you enable it:</p>
 <p><strong>Test discovery is faster.</strong> In a project with ~3,500 tests, discovery dropped from 8 seconds to under 3 on my local machine. That&rsquo;s honestly not earth-shattering, but it&rsquo;s definitely noticeable when you&rsquo;re running focused test sets repeatedly during development. Over a typical workday with 50 test runs? That actually saves roughly 4 minutes. Not revolutionary, but certainly not nothing either.</p>
 <p><strong>The CLI makes sense now.</strong> Previously, <code>dotnet test --filter</code> required arcane syntax and those bizarre <code>--</code> separators to pass arguments through to the adapter. MTP removes that layer of indirection. The commands do what you&rsquo;d expect without translation.</p>
-<p><strong>Environment consistency improves.</strong> Because the test runner is part of the SDK, your local machine and your CI pipeline execute tests the same way—assuming you actually configure your pipeline correctly (more on that disaster shortly).</p>
+<p><strong>Environment consistency improves.</strong> Because the test runner is part of the test project, your local machine and your CI pipeline execute tests the same way—assuming you actually configure your pipeline correctly (more on that disaster shortly).</p>
 <p><strong>But performance gains aren&rsquo;t universal.</strong> If your tests are already fast, you probably won&rsquo;t see dramatic improvements. MTP mainly optimizes infrastructure overhead, not slow database calls or badly written assertions. Don&rsquo;t expect miracles if your test suite still takes 20 minutes because it&rsquo;s hitting real APIs.</p>
 <p>And here&rsquo;s the part Microsoft doesn&rsquo;t emphasize: <strong>MTP won&rsquo;t save you from bad tests.</strong> If your test suite is flaky, brittle, or poorly isolated, the new platform just runs that mess faster.</p>
 
@@ -2364,15 +2372,15 @@ Three tools won by being honest: Aspire exposed topology, TUnit killed flaky tes
 <h2 id="the-ci-pipeline-trap-and-how-to-avoid-it"><a href="https://daily-devops.net/posts/dotnet-10-testing/#the-ci-pipeline-trap-and-how-to-avoid-it" title="The CI Pipeline Trap (And How to Avoid It)">The CI Pipeline Trap (And How to Avoid It)</a></h2>
 <p>Here&rsquo;s where things get entertaining.</p>
 <p>You add that <code>global.json</code> snippet. Tests run perfectly on your machine. You commit, push, and watch your GitHub Actions pipeline&hellip; fail spectacularly.</p>
-<p>Why? Because GitHub&rsquo;s hosted runners don&rsquo;t automatically respect your <code>global.json</code>. They just use whatever SDK version happens to be installed—often an older one that doesn&rsquo;t even support MTP. Your carefully configured local environment and your CI pipeline are now essentially running completely different test infrastructure.</p>
+<p>Why? Because the <code>test.runner</code> entry only means something to the .NET 10 SDK and later. Every SDK reads your <code>global.json</code>, but older ones silently ignore that entry and run VSTest. If the workflow installs or selects an older SDK, you get exactly that. Your carefully configured local environment and your CI pipeline are now essentially running completely different test infrastructure.</p>
 <p>I learned this the hard way when a colleague spent two hours debugging &ldquo;flaky&rdquo; tests that weren&rsquo;t actually flaky at all. The tests validated timeout behavior in an async workflow—they passed consistently with MTP locally and then failed consistently with VSTest in CI. Same code, same timeout values, completely different test runner behavior. VSTest&rsquo;s process isolation apparently meant slightly different timing characteristics. We only figured it out after painstakingly comparing the test execution logs line by line and finally noticing the runner version mismatch.</p>
 <p>The fix is one line—but you have to know it exists:</p>
 <div class="highlight"><pre tabindex="0" class="chroma"><code class="language-yaml" data-lang="yaml"><span class="line"><span class="cl">- <span class="nt">uses</span><span class="p">:</span><span class="w"> </span><span class="l">actions/setup-dotnet@v5</span><span class="w">
 </span></span></span><span class="line"><span class="cl"><span class="w">  </span><span class="nt">with</span><span class="p">:</span><span class="w">
 </span></span></span><span class="line"><span class="cl"><span class="w">    </span><span class="nt">global-json-file</span><span class="p">:</span><span class="w"> </span><span class="s1">&#39;./global.json&#39;</span><span class="w">
 </span></span></span><span class="line"><span class="cl">- <span class="nt">run</span><span class="p">:</span><span class="w"> </span><span class="l">dotnet test</span><span class="w">
-</span></span></span></code></pre></div><p>That <code>global-json-file</code> parameter forces the action to actually read your configuration. Without it, you&rsquo;re deploying tests with one runner and debugging them with another.</p>
-<p>If you don&rsquo;t specify this explicitly, your <code>global.json</code> is basically just decorative. It just sits in your repository looking official while your pipeline ignores it completely. I&rsquo;ve actually seen teams add comments to their <code>global.json</code> files carefully explaining why certain settings exist, not realizing the entire file wasn&rsquo;t even being used. That&rsquo;s not configuration—that&rsquo;s just theater.</p>
+</span></span></span></code></pre></div><p>That <code>global-json-file</code> parameter makes the action install the SDK version named in your <code>global.json</code>. If the file has no <code>sdk.version</code>, the action installs the current LTS release, which is .NET 10. With an older SDK, you&rsquo;re deploying tests with one runner and debugging them with another.</p>
+<p>If you pin an older <code>dotnet-version</code> instead, the <code>test.runner</code> entry in your <code>global.json</code> is basically just decorative. It just sits in your repository looking official while your pipeline ignores it completely. I&rsquo;ve actually seen teams add comments to their <code>global.json</code> files carefully explaining why certain settings exist, not realizing the entire file wasn&rsquo;t even being used. That&rsquo;s not configuration—that&rsquo;s just theater.</p>
 
 
 
@@ -2381,15 +2389,15 @@ Three tools won by being honest: Aspire exposed topology, TUnit killed flaky tes
 <p>MTP doesn&rsquo;t support every test framework version ever released. Microsoft drew a line, and some older projects sit on the wrong side of it.</p>
 <p>To use Microsoft.Testing.Platform, your test frameworks need these minimum versions:</p>
 <ul>
-<li><strong>xUnit</strong> → Version <strong>3.x</strong> or later</li>
-<li><strong>MSTest</strong> → Version <strong>3.2.0</strong> or later</li>
-<li><strong>NUnit</strong> → <strong>NUnit3TestAdapter 5.0.0</strong> or later</li>
+<li><strong>xUnit</strong> → Version <strong>3.0.0</strong> or later</li>
+<li><strong>MSTest</strong> → Version <strong>3.9.0</strong> or later</li>
+<li><strong>NUnit</strong> → <strong>NUnit3TestAdapter 5.2.0</strong> or later</li>
 <li><strong>TUnit</strong> → Works out of the box (it was designed with MTP in mind)</li>
 <li><strong>Visual Studio</strong> → Version <strong>17.14</strong> or later for full integration</li>
 </ul>
 <p>If you&rsquo;re running older versions, the SDK simply won&rsquo;t negotiate. It fails hard. No fallback to VSTest, no warning, just an error message telling you to upgrade.</p>
 <p>That&rsquo;s actually good design. Ambiguity in test execution creates exactly the kind of &ldquo;works on my machine&rdquo; disasters MTP is supposed to prevent. Better to fail explicitly than to silently run different infrastructure depending on what&rsquo;s installed.</p>
-<p>But it does mean migration isn&rsquo;t optional if you&rsquo;re upgrading to .NET 10. You can&rsquo;t enable MTP halfway. Either your entire test suite supports it, or you don&rsquo;t use it at all.</p>
+<p>But it does mean migration is all or nothing once you opt in. Upgrading to .NET 10 alone changes nothing, because VSTest stays the default. You can&rsquo;t enable MTP halfway. Either your entire test suite supports it, or you don&rsquo;t use it at all.</p>
 
 
 
@@ -2413,7 +2421,7 @@ If they differ, you&rsquo;ve found a configuration issue. Fix it now, before it 
 <h2 id="when-not-to-migrate-yes-really"><a href="https://daily-devops.net/posts/dotnet-10-testing/#when-not-to-migrate-yes-really" title="When Not to Migrate (Yes, Really)">When Not to Migrate (Yes, Really)</a></h2>
 <p>Not every project should rush into MTP. Here are scenarios where you might want to wait:</p>
 <p><strong>Legacy test suites with heavy VSTest dependencies.</strong> If your tests rely on specific VSTest console runners, custom adapters, or undocumented behavior, migration will break things. You&rsquo;ll need to refactor or rewrite parts of your test infrastructure.</p>
-<p><strong>Projects still on .NET 8 LTS.</strong> MTP is a .NET 10 feature. If you&rsquo;re staying on an LTS version for stability, you&rsquo;re essentially stuck with VSTest. That&rsquo;s fine—VSTest still works. It&rsquo;s just not getting any new features.</p>
+<p><strong>Projects still on the .NET 8 SDK.</strong> The <code>global.json</code> switch is a .NET 10 SDK feature. On an older SDK, MTP only works through the <code>TestingPlatformDotnetTestSupport</code> property or by running the test executable directly. Staying on VSTest is fine there, because VSTest still works.</p>
 <p><strong>Teams without time to validate the migration.</strong> Half-migrating is worse than not migrating. If you can&rsquo;t dedicate time to verify that tests behave identically across environments, defer the change until you can.</p>
 <p>MTP is definitely an improvement, but it&rsquo;s not urgent. If your current test infrastructure already works reliably, you&rsquo;re really not missing out by waiting.</p>
 
@@ -2430,7 +2438,7 @@ If they differ, you&rsquo;ve found a configuration issue. Fix it now, before it 
 
 <h2 id="should-you-migrate-now"><a href="https://daily-devops.net/posts/dotnet-10-testing/#should-you-migrate-now" title="Should You Migrate Now?">Should You Migrate Now?</a></h2>
 <p>If you&rsquo;re already on .NET 10, yes. The benefits clearly outweigh the setup cost, especially if you&rsquo;ve already dealt with flaky CI pipelines or inconsistent test behavior across environments.</p>
-<p>If you&rsquo;re on an LTS version and your tests are stable, there&rsquo;s really no rush. VSTest isn&rsquo;t going anywhere immediately, and MTP will still be there when you eventually upgrade.</p>
+<p>If you&rsquo;re on an older LTS version and your tests are stable, there&rsquo;s really no rush. VSTest isn&rsquo;t going anywhere immediately, and MTP will still be there when you eventually upgrade.</p>
 <p>But if you&rsquo;re planning to move to .NET 10 anyway, enable MTP early in the migration process. It&rsquo;s easier to validate test behavior during a planned upgrade than to debug it six months later when the root cause has been buried under other changes.</p>
 <p>Add the four lines to <code>global.json</code>. Update your CI config. Upgrade your test frameworks. Run the tests. Compare the results.</p>
 <p>If they match—and they should—you&rsquo;re done. If they don&rsquo;t, you&rsquo;ve found a configuration problem that would have bitten you eventually anyway. Better to find it now during a planned migration than at 2 AM when production is down and your tests are lying to you about what&rsquo;s safe to deploy.</p>
@@ -2499,8 +2507,8 @@ Then one day, production breaks under your watch
 </span></span><span class="line"><span class="cl">    <span class="kt">var</span> <span class="n">e</span> <span class="p">=</span> <span class="k">new</span> <span class="n">Employee</span> <span class="p">{</span> <span class="n">IsManager</span> <span class="p">=</span> <span class="kc">false</span><span class="p">,</span> <span class="n">PerformanceRating</span> <span class="p">=</span> <span class="m">2</span><span class="p">,</span> <span class="n">BaseSalary</span> <span class="p">=</span> <span class="m">4000m</span> <span class="p">};</span>
 </span></span><span class="line"><span class="cl">    <span class="n">Assert</span><span class="p">.</span><span class="n">Equal</span><span class="p">(</span><span class="m">4000m</span><span class="p">,</span> <span class="n">CalculatePayout</span><span class="p">(</span><span class="n">e</span><span class="p">));</span>
 </span></span><span class="line"><span class="cl"><span class="p">}</span>
-</span></span></code></pre></div><p>Both tests pass. You’re covered, right? The coverage tool shows nearly 100 % for this method. You feel confident.</p>
-<p>Then a mutation testing run kicks in. Stryker mutates the code: it changes <code>&gt;= 4</code> into <code>&gt; 4</code>, or it alters the multiplier <code>1.25m</code> into <code>1.10m</code>, or perhaps it flips the order in which branches are evaluated. Your tests still pass. The mutation survives. That means your test suite did not notice the logic change. So your &ldquo;complete coverage&rdquo; was a mirage.</p>
+</span></span></code></pre></div><p>Both tests pass. You’re covered, right? The coverage tool shows about 78 % of the lines and 75 % of the branches for this method. You feel confident.</p>
+<p>Then a mutation testing run kicks in. Stryker mutates the code: it changes <code>&gt;= 4</code> into <code>&gt; 4</code>, or it turns <code>&amp;&amp;</code> into <code>||</code>. Your tests still pass. The mutation survives. That means your test suite did not notice the logic change. So even the lines you did cover were not really verified.</p>
 <p>To correct that you might need an additional test such as:</p>
 <div class="highlight"><pre tabindex="0" class="chroma"><code class="language-csharp" data-lang="csharp"><span class="line"><span class="cl"><span class="na">[Fact]</span>
 </span></span><span class="line"><span class="cl"><span class="kd">public</span> <span class="k">void</span> <span class="n">ManagerWithRatingExactlyAtBoundaryStillGetsTopBonus</span><span class="p">()</span>
@@ -2523,7 +2531,7 @@ Then one day, production breaks under your watch
 
 
 <h2 id="strykernet-for-net--tooling-and-support"><a href="https://daily-devops.net/posts/tests-are-lying/#strykernet-for-net--tooling-and-support" title="Stryker.NET for .NET — Tooling and Support">Stryker.NET for .NET — Tooling and Support</a></h2>
-<p>Stryker.NET is the de-facto propulsion engine for mutation testing in .NET. It supports .NET Core and .NET Framework projects, integrates with xUnit, NUnit, MSTest and TUnit, and is easy to install:</p>
+<p>Stryker.NET is the de-facto propulsion engine for mutation testing in .NET. It supports .NET Core and .NET Framework projects, integrates with xUnit, NUnit and MSTest, and is easy to install. TUnit needs the Microsoft.Testing.Platform runner (<code>--test-runner mtp</code>), which is still in preview:</p>
 <div class="highlight"><pre tabindex="0" class="chroma"><code class="language-bash" data-lang="bash"><span class="line"><span class="cl">dotnet tool install -g dotnet-stryker
 </span></span></code></pre></div><p>In your test project directory you run:</p>
 <div class="highlight"><pre tabindex="0" class="chroma"><code class="language-bash" data-lang="bash"><span class="line"><span class="cl">dotnet stryker
@@ -2551,7 +2559,7 @@ Then one day, production breaks under your watch
 </li>
 <li>
 <p>Use incremental mutation testing for pull-requests:</p>
-<div class="highlight"><pre tabindex="0" class="chroma"><code class="language-bash" data-lang="bash"><span class="line"><span class="cl">dotnet stryker --since main
+<div class="highlight"><pre tabindex="0" class="chroma"><code class="language-bash" data-lang="bash"><span class="line"><span class="cl">dotnet stryker --since:main
 </span></span></code></pre></div><p>This limits the scope of mutation to changed files and reduces runtime.</p>
 </li>
 <li>
@@ -2636,24 +2644,24 @@ The syntax closely mirrors that of xUnit, minimizing friction while adding small
 </span></span><span class="line"><span class="cl"><span class="kd">public</span> <span class="k">class</span> <span class="nc">ArithmeticTests</span>
 </span></span><span class="line"><span class="cl"><span class="p">{</span>
 </span></span><span class="line"><span class="cl"><span class="na">    [Test]</span>
-</span></span><span class="line"><span class="cl">    <span class="kd">public</span> <span class="k">void</span> <span class="n">Add_ShouldReturnSum</span><span class="p">()</span>
+</span></span><span class="line"><span class="cl">    <span class="kd">public</span> <span class="kd">async</span> <span class="n">Task</span> <span class="n">Add_ShouldReturnSum</span><span class="p">()</span>
 </span></span><span class="line"><span class="cl">    <span class="p">{</span>
-</span></span><span class="line"><span class="cl">        <span class="n">Assert</span><span class="p">.</span><span class="n">That</span><span class="p">(</span><span class="m">2</span> <span class="p">+</span> <span class="m">3</span><span class="p">).</span><span class="n">IsEqualTo</span><span class="p">(</span><span class="m">5</span><span class="p">);</span>
+</span></span><span class="line"><span class="cl">        <span class="k">await</span> <span class="n">Assert</span><span class="p">.</span><span class="n">That</span><span class="p">(</span><span class="m">2</span> <span class="p">+</span> <span class="m">3</span><span class="p">).</span><span class="n">IsEqualTo</span><span class="p">(</span><span class="m">5</span><span class="p">);</span>
 </span></span><span class="line"><span class="cl">    <span class="p">}</span>
 </span></span><span class="line"><span class="cl"><span class="na">
 </span></span></span><span class="line"><span class="cl"><span class="na">    [Test]</span>
 </span></span><span class="line"><span class="cl"><span class="na">    [Arguments(2, 3, 5)]</span>
 </span></span><span class="line"><span class="cl"><span class="na">    [Arguments(10, 20, 30)]</span>
-</span></span><span class="line"><span class="cl">    <span class="kd">public</span> <span class="k">void</span> <span class="n">Parameterized_Add</span><span class="p">(</span><span class="kt">int</span> <span class="n">a</span><span class="p">,</span> <span class="kt">int</span> <span class="n">b</span><span class="p">,</span> <span class="kt">int</span> <span class="n">expected</span><span class="p">)</span>
+</span></span><span class="line"><span class="cl">    <span class="kd">public</span> <span class="kd">async</span> <span class="n">Task</span> <span class="n">Parameterized_Add</span><span class="p">(</span><span class="kt">int</span> <span class="n">a</span><span class="p">,</span> <span class="kt">int</span> <span class="n">b</span><span class="p">,</span> <span class="kt">int</span> <span class="n">expected</span><span class="p">)</span>
 </span></span><span class="line"><span class="cl">    <span class="p">{</span>
-</span></span><span class="line"><span class="cl">        <span class="n">Assert</span><span class="p">.</span><span class="n">That</span><span class="p">(</span><span class="n">a</span> <span class="p">+</span> <span class="n">b</span><span class="p">).</span><span class="n">IsEqualTo</span><span class="p">(</span><span class="n">expected</span><span class="p">);</span>
+</span></span><span class="line"><span class="cl">        <span class="k">await</span> <span class="n">Assert</span><span class="p">.</span><span class="n">That</span><span class="p">(</span><span class="n">a</span> <span class="p">+</span> <span class="n">b</span><span class="p">).</span><span class="n">IsEqualTo</span><span class="p">(</span><span class="n">expected</span><span class="p">);</span>
 </span></span><span class="line"><span class="cl">    <span class="p">}</span>
 </span></span><span class="line"><span class="cl"><span class="na">
 </span></span></span><span class="line"><span class="cl"><span class="na">    [Test]</span>
 </span></span><span class="line"><span class="cl"><span class="na">    [DependsOn(nameof(Add_ShouldReturnSum))]</span>
-</span></span><span class="line"><span class="cl">    <span class="kd">public</span> <span class="k">void</span> <span class="n">DependentTest</span><span class="p">()</span>
+</span></span><span class="line"><span class="cl">    <span class="kd">public</span> <span class="kd">async</span> <span class="n">Task</span> <span class="n">DependentTest</span><span class="p">()</span>
 </span></span><span class="line"><span class="cl">    <span class="p">{</span>
-</span></span><span class="line"><span class="cl">        <span class="n">Assert</span><span class="p">.</span><span class="n">That</span><span class="p">(</span><span class="m">1</span> <span class="p">+</span> <span class="m">1</span><span class="p">).</span><span class="n">IsEqualTo</span><span class="p">(</span><span class="m">2</span><span class="p">);</span>
+</span></span><span class="line"><span class="cl">        <span class="k">await</span> <span class="n">Assert</span><span class="p">.</span><span class="n">That</span><span class="p">(</span><span class="m">1</span> <span class="p">+</span> <span class="m">1</span><span class="p">).</span><span class="n">IsEqualTo</span><span class="p">(</span><span class="m">2</span><span class="p">);</span>
 </span></span><span class="line"><span class="cl">    <span class="p">}</span>
 </span></span><span class="line"><span class="cl"><span class="p">}</span>
 </span></span></code></pre></div><p>Compare that to <strong>MSTest</strong>, <strong>xUnit</strong>, and <strong>NUnit</strong>:</p>
@@ -2734,7 +2742,7 @@ That change has measurable consequences:</p>
 					<td>Reflection</td>
 					<td>~1.6s</td>
 					<td>Limited</td>
-					<td>No</td>
+					<td>Partial</td>
 					<td>Very High</td>
 			</tr>
 			<tr>
@@ -2768,7 +2776,7 @@ That’s not academic — in enterprise CI pipelines, small savings compound fas
 <blockquote>
 <p><strong>Example:</strong></p>
 <p>10,000 builds per week × 15 seconds saved per run → <strong>41 hours saved weekly</strong>.<br/>
-At $50/hour in build infrastructure costs, that’s roughly <strong>$2,000 per month</strong> in real value.</p>
+At $50/hour in build infrastructure costs, that’s roughly <strong>$2,000 per week</strong> in real value.</p>
 <p>This is where TUnit begins to show <strong>economic relevance</strong> — not just theoretical efficiency.</p>
 </blockquote>
 

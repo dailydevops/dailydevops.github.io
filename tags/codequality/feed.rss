@@ -10,7 +10,7 @@
     <description>Recent content in Code Quality and Clean Code Principles on Daily DevOps &amp; .NET</description>
     <language>en</language>
     <copyright>© 2026 Daily DevOps &amp; .NET</copyright>
-    <lastBuildDate>Tue, 29 Dec 2026 21:11:08 +0000</lastBuildDate>
+    <lastBuildDate>Tue, 29 Dec 2026 23:24:48 +0000</lastBuildDate>
     <image>
       <url>https://daily-devops.net/images/logo_hu_4860a83d35cb068.png</url>
       <title>Code Quality and Clean Code Principles on Daily DevOps &amp; .NET</title>
@@ -112,21 +112,19 @@ All of them are conditional on shapes the JIT can prove, not blanket speedups; h
 
 <h3 id="new-range-analysis-strategies"><a href="https://daily-devops.net/posts/dotnet-11-jit-internals/#new-range-analysis-strategies" title="New Range-Analysis Strategies">New Range-Analysis Strategies</a></h3>
 <p><strong>Range analysis via inequality assertions.</strong> <a href="https://github.com/dotnet/runtime/pull/121273" target="_blank" rel="noopener external noreferrer">dotnet/runtime#121273</a> lets the JIT tighten a value&rsquo;s provable range using <code>!= constant</code> assertions, not just <code>&lt;</code> or <code>&lt;=</code>. C# list patterns benefit directly:</p>
-<div class="highlight"><pre tabindex="0" class="chroma"><code class="language-csharp" data-lang="csharp"><span class="line"><span class="cl"><span class="k">if</span> <span class="p">(</span><span class="n">input</span> <span class="k">is</span> <span class="p">[</span><span class="sc">&#39;:&#39;</span><span class="p">,</span> <span class="k">not</span> <span class="sc">&#39;:&#39;</span><span class="p">,</span> <span class="p">..])</span>
+<div class="highlight"><pre tabindex="0" class="chroma"><code class="language-csharp" data-lang="csharp"><span class="line"><span class="cl"><span class="k">if</span> <span class="p">(</span><span class="n">input</span> <span class="k">is</span> <span class="p">[]</span> <span class="k">or</span> <span class="p">[</span><span class="sc">&#39;:&#39;</span><span class="p">]</span> <span class="k">or</span> <span class="p">[</span><span class="sc">&#39;:&#39;</span><span class="p">,</span> <span class="k">not</span> <span class="sc">&#39;:&#39;</span><span class="p">,</span> <span class="p">..])</span>
 </span></span><span class="line"><span class="cl"><span class="p">{</span>
-</span></span><span class="line"><span class="cl">    <span class="c1">// both indexed accesses are now provably in range</span>
+</span></span><span class="line"><span class="cl">    <span class="c1">// all indexed accesses are now provably in range</span>
 </span></span><span class="line"><span class="cl"><span class="p">}</span>
-</span></span></code></pre></div><p><strong>Same-block assertion propagation.</strong> <a href="https://github.com/dotnet/runtime/pull/121527" target="_blank" rel="noopener external noreferrer">dotnet/runtime#121527</a> tracks a bounds check&rsquo;s success within a single basic block, so a second access to the same index later in the block reuses the first check&rsquo;s proof instead of re-checking.</p>
+</span></span></code></pre></div><p><strong>Same-block assertion propagation.</strong> <a href="https://github.com/dotnet/runtime/pull/121527" target="_blank" rel="noopener external noreferrer">dotnet/runtime#121527</a> carries what a basic block has already proven forward within that block. After <code>arr[i]</code> and <code>i++</code>, the JIT still knows that <code>i</code> cannot be negative, so a following <code>if (i &lt; arr.Length) arr[i] = ...</code> needs no second bounds check.</p>
 <p><strong>Bitwise operation bounds.</strong> <a href="https://github.com/dotnet/runtime/pull/122263" target="_blank" rel="noopener external noreferrer">dotnet/runtime#122263</a> combines the upper bounds implied by <code>&amp;</code> and <code>|</code> operations. Base64-style table indexing is the textbook case:</p>
 <div class="highlight"><pre tabindex="0" class="chroma"><code class="language-csharp" data-lang="csharp"><span class="line"><span class="cl"><span class="kt">byte</span> <span class="n">b</span> <span class="p">=</span> <span class="n">GetByte</span><span class="p">();</span>
 </span></span><span class="line"><span class="cl"><span class="kt">int</span> <span class="n">index</span> <span class="p">=</span> <span class="p">((</span><span class="n">b</span> <span class="p">&amp;</span> <span class="m">0x03</span><span class="p">)</span> <span class="p">&lt;&lt;</span> <span class="m">4</span><span class="p">)</span> <span class="p">|</span> <span class="p">((</span><span class="n">b</span> <span class="p">&amp;</span> <span class="m">0xF0</span><span class="p">)</span> <span class="p">&gt;&gt;</span> <span class="m">4</span><span class="p">);</span>
 </span></span><span class="line"><span class="cl"><span class="kt">byte</span> <span class="n">decoded</span> <span class="p">=</span> <span class="n">lookupTable</span><span class="p">[</span><span class="n">index</span><span class="p">];</span> <span class="c1">// JIT proves index &lt; 65, check removed</span>
-</span></span></code></pre></div><p><strong>Unsigned guard deduction.</strong> <a href="https://github.com/dotnet/runtime/pull/125056" target="_blank" rel="noopener external noreferrer">dotnet/runtime#125056</a> derives a lower bound from the common <code>(uint)i &lt; span.Length</code> guard idiom, so adjusted indices like <code>span[i - 1]</code> inside that guard no longer need a separate check.</p>
-<p><strong>Constant-index coalescing.</strong> <a href="https://github.com/dotnet/runtime/pull/127439" target="_blank" rel="noopener external noreferrer">dotnet/runtime#127439</a> merges multiple constant-index accesses on the same array into a single guard:</p>
-<div class="highlight"><pre tabindex="0" class="chroma"><code class="language-csharp" data-lang="csharp"><span class="line"><span class="cl"><span class="k">if</span> <span class="p">(</span><span class="n">values</span><span class="p">[</span><span class="m">0</span><span class="p">]</span> <span class="p">==</span> <span class="n">a</span> <span class="p">&amp;&amp;</span> <span class="n">values</span><span class="p">[</span><span class="m">1</span><span class="p">]</span> <span class="p">==</span> <span class="n">b</span> <span class="p">&amp;&amp;</span> <span class="n">values</span><span class="p">[</span><span class="m">15</span><span class="p">]</span> <span class="p">==</span> <span class="n">p</span><span class="p">)</span>
-</span></span><span class="line"><span class="cl"><span class="p">{</span>
-</span></span><span class="line"><span class="cl">    <span class="c1">// sixteen accesses, one length check instead of sixteen</span>
-</span></span><span class="line"><span class="cl"><span class="p">}</span>
+</span></span></code></pre></div><p><strong>Unsigned guard deduction.</strong> <a href="https://github.com/dotnet/runtime/pull/125056" target="_blank" rel="noopener external noreferrer">dotnet/runtime#125056</a> derives the range <code>0</code> to <code>int.MaxValue - 1</code> for <code>i</code> from the common <code>(uint)i &lt; span.Length</code> guard idiom, so later checks on <code>i</code> can build on it. An adjusted index like <code>span[i - 1]</code> still needs its own proof that <code>i</code> is at least 1.</p>
+<p><strong>Constant-index coalescing.</strong> <a href="https://github.com/dotnet/runtime/pull/127439" target="_blank" rel="noopener external noreferrer">dotnet/runtime#127439</a> merges multiple constant-index accesses on the same array within one basic block into a single guard:</p>
+<div class="highlight"><pre tabindex="0" class="chroma"><code class="language-csharp" data-lang="csharp"><span class="line"><span class="cl"><span class="kt">int</span> <span class="n">sum</span> <span class="p">=</span> <span class="n">values</span><span class="p">[</span><span class="m">0</span><span class="p">]</span> <span class="p">+</span> <span class="n">values</span><span class="p">[</span><span class="m">1</span><span class="p">]</span> <span class="p">+</span> <span class="n">values</span><span class="p">[</span><span class="m">2</span><span class="p">]</span> <span class="p">+</span> <span class="n">values</span><span class="p">[</span><span class="m">3</span><span class="p">];</span>
+</span></span><span class="line"><span class="cl"><span class="c1">// four accesses, one length check on the fast path instead of four</span>
 </span></span></code></pre></div><p><strong>Slice bounds tracking.</strong> <a href="https://github.com/dotnet/runtime/pull/127488" target="_blank" rel="noopener external noreferrer">dotnet/runtime#127488</a> recognizes that <code>span.Slice(span.Length - 4)</code> guarded by a prior <code>span.Length &gt;= 4</code> check needs no further validation. The blog post&rsquo;s <code>ReadLastInt32</code> benchmark shows the generated assembly shrinking from 73 bytes to 28 bytes, purely from eliminated check instructions.</p>
 <p><strong>Loop cloning with <code>!=</code> terminators.</strong> <a href="https://github.com/dotnet/runtime/pull/129268" target="_blank" rel="noopener external noreferrer">dotnet/runtime#129268</a> extends loop cloning (duplicating a loop body into a bounds-check-free fast path plus a checked fallback) to loops that terminate with <code>!=</code> instead of only <code>&lt;</code>, a pattern common in manually written index loops and pointer-style iteration.</p>
 
@@ -204,7 +202,7 @@ All of them are conditional on shapes the JIT can prove, not blanket speedups; h
 </span></span><span class="line"><span class="cl">                    <span class="na">ReferenceOutputAssembly=</span><span class="s">&#34;false&#34;</span> <span class="nt">/&gt;</span>
 </span></span><span class="line"><span class="cl"><span class="nt">&lt;/ItemGroup&gt;</span>
 </span></span></code></pre></div><p><code>OutputItemType=&quot;Analyzer&quot;</code> tells MSBuild to feed the referenced project&rsquo;s output DLL into the compiler as an analyzer, not as a regular assembly reference. <code>ReferenceOutputAssembly=&quot;false&quot;</code> stops the compiler from also linking against it as a library. The <code>Condition</code> excludes the dogfood project from referencing itself. Each of the four real variants gets checked by a sibling build, never by itself, so there is no cycle: <code>NetEvolve.Analyzer.Roslyn4_4</code> depends on <code>NetEvolve.Analyzer.Dogfood</code>, never the reverse.</p>
-<p>Building the Roslyn 4.4 variant with this wired up surfaced 39 warnings against three rules: <a href="https://github.com/dailydevops/analyzer/blob/main/docs/rules/NE0007.md" target="_blank" rel="noopener external noreferrer">NE0007</a> (use <code>&lt;see langword&gt;</code> for keywords in doc comments instead of <code>&lt;c&gt;true&lt;/c&gt;</code>), NE0008 (use <code>&lt;see cref&gt;</code> for native types instead of <code>&lt;c&gt;string&lt;/c&gt;</code>), and <a href="https://github.com/dailydevops/analyzer/blob/main/docs/rules/NE0009.md" target="_blank" rel="noopener external noreferrer">NE0009</a> (methods with a <code>CancellationToken</code> parameter must check it before doing real work). Thirty-nine warnings, in a codebase whose entire job is telling other people to fix exactly this class of problem, and the build stayed green throughout because these are warnings, not errors. Nothing forced anyone to look at them. That is precisely the failure mode dogfooding exists to catch: a tool that would flag the issue in your codebase but never flags it in its own, because nobody wired it up to check.</p>
+<p>Building the Roslyn 4.4 variant with this wired up surfaced 39 warnings against three rules: <a href="https://github.com/dailydevops/analyzer/blob/main/docs/rules/documentation/ne0007.md" target="_blank" rel="noopener external noreferrer">NE0007</a> (use <code>&lt;see langword&gt;</code> for keywords in doc comments instead of <code>&lt;c&gt;true&lt;/c&gt;</code>), NE0008 (use <code>&lt;see cref&gt;</code> for native types instead of <code>&lt;c&gt;string&lt;/c&gt;</code>), and <a href="https://github.com/dailydevops/analyzer/blob/main/docs/rules/usage/ne0009.md" target="_blank" rel="noopener external noreferrer">NE0009</a> (methods with a <code>CancellationToken</code> parameter must check it before doing real work). Thirty-nine warnings, in a codebase whose entire job is telling other people to fix exactly this class of problem, and the build stayed green throughout because these are warnings, not errors. Nothing forced anyone to look at them. That is precisely the failure mode dogfooding exists to catch: a tool that would flag the issue in your codebase but never flags it in its own, because nobody wired it up to check.</p>
 
 
 
@@ -294,8 +292,8 @@ All of them are conditional on shapes the JIT can prove, not blanket speedups; h
 
 <h2 id="the-follow-up-bug-dogfooding-was-supposed-to-catch"><a href="https://daily-devops.net/posts/analyzer-dogfooding-roslyn-mef-pitfall/#the-follow-up-bug-dogfooding-was-supposed-to-catch" title="The Follow-Up Bug Dogfooding Was Supposed to Catch">The Follow-Up Bug Dogfooding Was Supposed to Catch</a></h2>
 <p>It caught one within hours. <a href="https://github.com/dailydevops/analyzer/pull/52" target="_blank" rel="noopener external noreferrer">PR #52</a>, merged the same day as #49, is a direct consequence of pointing NE0008 at the analyzer&rsquo;s own multi-targeted source.</p>
-<p>NE0008 hardcoded <code>DateOnly</code> and <code>TimeOnly</code> into its list of always-recognized BCL type names, next to <code>string</code> and <code>Guid</code>, and flagged <code>&lt;c&gt;DateOnly&lt;/c&gt;</code> in a doc comment regardless of what the consuming project actually targets. Both types were introduced in .NET 6. A project targeting <code>netstandard2.0</code> has no such type to <code>cref</code>, so rewriting the doc comment to <code>&lt;see cref=&quot;DateOnly&quot;/&gt;</code> there is not a style improvement, it is a compile error waiting to happen.</p>
-<p>Two distinct gaps, not one. First, the analyzer flagged the doc comment even when the current compilation could not resolve the type at all: a plain hardcoded-name check, no verification against the compiler in front of it. Second, and specific to multi-targeted projects: the analyzer runs once per target framework and can correctly decide, per compilation, whether the type exists there. But the code fix, once triggered, rewrote the doc comment for every target framework in one shot. If one sibling TFM in the project&rsquo;s <code>TargetFrameworks</code> list predates the type, the rewritten <code>&lt;see cref=&quot;DateOnly&quot;/&gt;</code> fails to resolve on that sibling and breaks the build for a framework the fix never even looked at.</p>
+<p>NE0008 hardcoded <code>DateOnly</code> and <code>TimeOnly</code> into its list of always-recognized BCL type names, next to <code>string</code> and <code>Guid</code>, and flagged <code>&lt;c&gt;DateOnly&lt;/c&gt;</code> in a doc comment regardless of what the consuming project actually targets. Both types were introduced in .NET 6. A project targeting <code>netstandard2.0</code> has no such type to <code>cref</code>, so rewriting the doc comment to <code>&lt;see cref=&quot;DateOnly&quot;/&gt;</code> there is not a style improvement, it is an unresolvable reference (CS1574) that breaks every build treating warnings as errors.</p>
+<p>Two distinct gaps, not one. First, the analyzer flagged the doc comment even when the current compilation could not resolve the type at all: a plain hardcoded-name check, no verification against the compiler in front of it. Second, and specific to multi-targeted projects: the analyzer runs once per target framework and can correctly decide, per compilation, whether the type exists there. But the code fix, once triggered, rewrote the doc comment for every target framework in one shot. If one sibling TFM in the project&rsquo;s <code>TargetFrameworks</code> list predates the type, the rewritten <code>&lt;see cref=&quot;DateOnly&quot;/&gt;</code> fails to resolve on that sibling, and with warnings as errors it breaks the build for a framework the fix never even looked at.</p>
 <p>That second failure mode is the same shape as the MEF collision earlier in this post: a check that is correct for the compilation directly in front of it, wrong for a sibling target it never considers, because nothing forced it to look sideways. <code>NetEvolve.Analyzer</code> itself multi-targets four Roslyn API versions; running NE0008 against that source is exactly the scenario where a hardcoded BCL-type-name list, blind to which framework it is currently compiling against, was always going to fall over.</p>
 <p>The fix moves <code>DateOnly</code>/<code>TimeOnly</code> out of the unconditional well-known-types list into <code>ConditionalBclTypeMinimumVersions</code>, a name-to-minimum-version map (not hardcoded to .NET 6, so a future conditionally-available BCL type with a different introduction version is not misclassified the same way). The analyzer only treats the type as recognized once <code>Compilation.GetTypeByMetadataName</code> confirms it actually resolves in the current compilation:</p>
 <div class="highlight"><pre tabindex="0" class="chroma"><code class="language-csharp" data-lang="csharp"><span class="line"><span class="cl"><span class="c1">// NativeTypeCrefAnalyzer.cs, conceptually: don&#39;t trust the name list alone</span>
@@ -555,7 +553,7 @@ All of them are conditional on shapes the JIT can prove, not blanket speedups; h
 </span></span><span class="line"><span class="cl"><span class="p">}</span>
 </span></span></code></pre></div><p>Compiles. Looks responsible. Returns <code>null</code> to a caller that wasn&rsquo;t expecting it, three call frames up. The model offered the shape of error handling, but it can&rsquo;t know whether <code>null</code> is right here, because <em>right</em> depends on the contract of the calling code, which it can&rsquo;t see.</p>
 <p><strong>The test that asserts what it sees.</strong> Ask a model to write tests for an existing method. It reads the method, infers the behavior, writes tests that pass. If the method is wrong, the tests are wrong in the same direction:</p>
-<div class="highlight"><pre tabindex="0" class="chroma"><code class="language-csharp" data-lang="csharp"><span class="line"><span class="cl"><span class="c1">// Method (subtly wrong: rounds half-down instead of half-up)</span>
+<div class="highlight"><pre tabindex="0" class="chroma"><code class="language-csharp" data-lang="csharp"><span class="line"><span class="cl"><span class="c1">// Method (subtly wrong: rounds half-to-even instead of half-up)</span>
 </span></span><span class="line"><span class="cl"><span class="kd">public</span> <span class="kt">decimal</span> <span class="n">CalculateTax</span><span class="p">(</span><span class="kt">decimal</span> <span class="n">amount</span><span class="p">)</span> <span class="p">=&gt;</span> <span class="n">Math</span><span class="p">.</span><span class="n">Round</span><span class="p">(</span><span class="n">amount</span> <span class="p">*</span> <span class="n">TaxRate</span><span class="p">,</span> <span class="m">2</span><span class="p">);</span>
 </span></span><span class="line"><span class="cl">
 </span></span><span class="line"><span class="cl"><span class="c1">// Test produced by reading the method, not the spec</span>
@@ -633,7 +631,7 @@ All of them are conditional on shapes the JIT can prove, not blanket speedups; h
 </span></span><span class="line"><span class="cl">    <span class="kt">var</span> <span class="n">invoice</span> <span class="p">=</span> <span class="k">await</span> <span class="n">_invoices</span><span class="p">.</span><span class="n">FindAsync</span><span class="p">(</span><span class="n">invoiceId</span><span class="p">,</span> <span class="n">cancellationToken</span><span class="p">);</span>
 </span></span><span class="line"><span class="cl">    <span class="k">if</span> <span class="p">(</span><span class="n">invoice</span> <span class="k">is</span> <span class="kc">null</span><span class="p">)</span> <span class="k">return</span> <span class="n">NotFound</span><span class="p">();</span>
 </span></span><span class="line"><span class="cl">
-</span></span><span class="line"><span class="cl">    <span class="k">if</span> <span class="p">(!</span><span class="k">await</span> <span class="n">_authorization</span><span class="p">.</span><span class="n">AuthorizeAsync</span><span class="p">(</span><span class="n">User</span><span class="p">,</span> <span class="n">invoice</span><span class="p">,</span> <span class="s">&#34;CanAdjust&#34;</span><span class="p">))</span>
+</span></span><span class="line"><span class="cl">    <span class="k">if</span> <span class="p">(!(</span><span class="k">await</span> <span class="n">_authorization</span><span class="p">.</span><span class="n">AuthorizeAsync</span><span class="p">(</span><span class="n">User</span><span class="p">,</span> <span class="n">invoice</span><span class="p">,</span> <span class="s">&#34;CanAdjust&#34;</span><span class="p">)).</span><span class="n">Succeeded</span><span class="p">)</span>
 </span></span><span class="line"><span class="cl">        <span class="k">return</span> <span class="n">Forbid</span><span class="p">();</span>
 </span></span><span class="line"><span class="cl">
 </span></span><span class="line"><span class="cl">    <span class="n">invoice</span><span class="p">.</span><span class="n">Apply</span><span class="p">(</span><span class="n">adjustment</span><span class="p">,</span> <span class="n">_clock</span><span class="p">.</span><span class="n">UtcNow</span><span class="p">);</span>
@@ -816,7 +814,7 @@ All of them are conditional on shapes the JIT can prove, not blanket speedups; h
 </span></span><span class="line"><span class="cl">    <span class="kt">bool</span> <span class="n">isHighPriority</span><span class="p">,</span>
 </span></span><span class="line"><span class="cl">    <span class="kt">bool</span> <span class="n">isSilent</span><span class="p">,</span>
 </span></span><span class="line"><span class="cl">    <span class="kt">bool</span> <span class="n">isBatched</span><span class="p">)</span>
-</span></span></code></pre></div><p>Five booleans. All positional. All looking identical at every call site. All impossible to read without hovering over the method signature. Past Self&rsquo;s <code>bool</code> was the reasonable starting point. The problem was that nobody stopped to redesign when it started multiplying:</p>
+</span></span></code></pre></div><p>Four booleans. All positional. All looking identical at every call site. All impossible to read without hovering over the method signature. Past Self&rsquo;s <code>bool</code> was the reasonable starting point. The problem was that nobody stopped to redesign when it started multiplying:</p>
 <div class="highlight"><pre tabindex="0" class="chroma"><code class="language-csharp" data-lang="csharp"><span class="line"><span class="cl"><span class="c1">// What Future Self eventually had to write anyway</span>
 </span></span><span class="line"><span class="cl"><span class="kd">public</span> <span class="kd">async</span> <span class="n">Task</span> <span class="n">SendNotificationAsync</span><span class="p">(</span><span class="kt">int</span> <span class="n">userId</span><span class="p">,</span> <span class="n">NotificationOptions</span> <span class="n">options</span><span class="p">)</span>
 </span></span><span class="line"><span class="cl">
@@ -829,7 +827,7 @@ All of them are conditional on shapes the JIT can prove, not blanket speedups; h
 </span></span></code></pre></div><p>This was always the right shape. Past Self just didn&rsquo;t know it yet, and neither did I, when I was him.</p>
 <p><strong>The log statement that ate the disk.</strong></p>
 <div class="highlight"><pre tabindex="0" class="chroma"><code class="language-csharp" data-lang="csharp"><span class="line"><span class="cl"><span class="n">_logger</span><span class="p">.</span><span class="n">LogInformation</span><span class="p">(</span><span class="s">&#34;Processing order {OrderId}: {@Order}&#34;</span><span class="p">,</span> <span class="n">orderId</span><span class="p">,</span> <span class="n">order</span><span class="p">);</span>
-</span></span></code></pre></div><p><code>{@Order}</code> serializes the entire object. Including the <code>Customer</code> navigation property. Including the <code>Customer.Orders</code> collection. Including each of those orders&rsquo; <code>Customer</code> navigation properties. On a Tuesday morning with normal traffic: fine. On Black Friday, with order volume at 40× normal: the logging pipeline wrote 800 MB of JSON per minute, filled the disk, and took down the service.</p>
+</span></span></code></pre></div><p>With Serilog behind <code>ILogger</code>, <code>{@Order}</code> serializes the entire object. Including the <code>Customer</code> navigation property. Including the <code>Customer.Orders</code> collection. Including each of those orders&rsquo; <code>Customer</code> navigation properties. On a Tuesday morning with normal traffic: fine. On Black Friday, with order volume at 40× normal: the logging pipeline wrote 800 MB of JSON per minute, filled the disk, and took down the service.</p>
 <p>Past Self was debugging something. He wanted to see the full order object. He committed the log line and forgot it was there.</p>
 <p>Future Self found it during a post-mortem at 3 AM.</p>
 
@@ -983,8 +981,8 @@ All of them are conditional on shapes the JIT can prove, not blanket speedups; h
 <p>Perfectly is a trap. It produces over-engineered systems that look impeccable in architecture diagrams and are misery to extend. I have taken over projects from consultants who preached Clean Code and delivered something that could not change without collapsing. Everything was carefully named, carefully layered, carefully documented — and completely rigid.</p>
 <p>That&rsquo;s not careful. That&rsquo;s fearful.</p>
 <p>Careful means four things — none of them perfectionism.</p>
-<p><strong>Understanding the operating costs of what you write.</strong> A <code>Dictionary</code> is not thread-safe. An <code>async void</code> swallows exceptions silently. A <code>Guid.NewGuid()</code> primary key fragments your index with every insert. Not obscure knowledge — basic operating costs that change the failure mode of code that otherwise compiles and ships fine. <code>async void</code> is the instructive one: exceptions escape unobserved, hit the thread pool, and crash the process with no stack trace pointing back to the source:</p>
-<div class="highlight"><pre tabindex="0" class="chroma"><code class="language-csharp" data-lang="csharp"><span class="line"><span class="cl"><span class="c1">// async void: exception becomes unobservable noise</span>
+<p><strong>Understanding the operating costs of what you write.</strong> A <code>Dictionary</code> is not thread-safe. An <code>async void</code> throws exceptions its caller cannot catch. A <code>Guid.NewGuid()</code> primary key fragments your index with every insert. Not obscure knowledge — basic operating costs that change the failure mode of code that otherwise compiles and ships fine. <code>async void</code> is the instructive one: exceptions bypass the caller&rsquo;s <code>try</code>/<code>catch</code>, hit the thread pool, and crash the process:</p>
+<div class="highlight"><pre tabindex="0" class="chroma"><code class="language-csharp" data-lang="csharp"><span class="line"><span class="cl"><span class="c1">// async void: caller cannot catch the exception, the process crashes</span>
 </span></span><span class="line"><span class="cl"><span class="kd">private</span> <span class="kd">async</span> <span class="k">void</span> <span class="n">OnMessageReceived</span><span class="p">(</span><span class="kt">object</span> <span class="n">sender</span><span class="p">,</span> <span class="n">MessageEventArgs</span> <span class="n">e</span><span class="p">)</span>
 </span></span><span class="line"><span class="cl">    <span class="p">=&gt;</span> <span class="k">await</span> <span class="n">ProcessMessageAsync</span><span class="p">(</span><span class="n">e</span><span class="p">.</span><span class="n">Message</span><span class="p">);</span>
 </span></span><span class="line"><span class="cl">
@@ -993,7 +991,7 @@ All of them are conditional on shapes the JIT can prove, not blanket speedups; h
 </span></span><span class="line"><span class="cl">    <span class="p">=&gt;</span> <span class="k">await</span> <span class="n">ProcessMessageAsync</span><span class="p">(</span><span class="n">e</span><span class="p">.</span><span class="n">Message</span><span class="p">);</span>
 </span></span></code></pre></div><p>The <code>Guid</code> case is slower-burning. Both versions below ship on day one. The difference shows up in production monitoring three months later, when you notice your index is 60% fragmented and inserts are taking four times longer than they should:</p>
 <div class="highlight"><pre tabindex="0" class="chroma"><code class="language-csharp" data-lang="csharp"><span class="line"><span class="cl"><span class="kd">public</span> <span class="n">Guid</span> <span class="n">Id</span> <span class="p">{</span> <span class="k">get</span><span class="p">;</span> <span class="k">set</span><span class="p">;</span> <span class="p">}</span> <span class="p">=</span> <span class="n">Guid</span><span class="p">.</span><span class="n">NewGuid</span><span class="p">();</span>        <span class="c1">// random, causes page splits</span>
-</span></span><span class="line"><span class="cl"><span class="kd">public</span> <span class="n">Guid</span> <span class="n">Id</span> <span class="p">{</span> <span class="k">get</span><span class="p">;</span> <span class="k">set</span><span class="p">;</span> <span class="p">}</span> <span class="p">=</span> <span class="n">Guid</span><span class="p">.</span><span class="n">CreateVersion7</span><span class="p">();</span> <span class="c1">// monotonically increasing, .NET 9+ (see: https://learn.microsoft.com/en-us/dotnet/api/system.guid.createversion7)</span>
+</span></span><span class="line"><span class="cl"><span class="kd">public</span> <span class="n">Guid</span> <span class="n">Id</span> <span class="p">{</span> <span class="k">get</span><span class="p">;</span> <span class="k">set</span><span class="p">;</span> <span class="p">}</span> <span class="p">=</span> <span class="n">Guid</span><span class="p">.</span><span class="n">CreateVersion7</span><span class="p">();</span> <span class="c1">// time-ordered by millisecond, .NET 9+, but not in SQL Server&#39;s uniqueidentifier sort order (see: https://learn.microsoft.com/en-us/dotnet/api/system.guid.createversion7)</span>
 </span></span></code></pre></div>
 
 
@@ -1031,7 +1029,7 @@ All of them are conditional on shapes the JIT can prove, not blanket speedups; h
 </span></span><span class="line"><span class="cl">        <span class="k">return</span> <span class="s">$&#34;{amount * rate:C}&#34;</span><span class="p">;</span>
 </span></span><span class="line"><span class="cl">    <span class="p">}</span>
 </span></span><span class="line"><span class="cl"><span class="p">}</span>
-</span></span></code></pre></div><p>The second version is longer because it encodes what was previously undocumented: tax rates are required, null is not acceptable, and an unknown region is a programming error — not a silent zero that produces a wrong invoice.</p>
+</span></span></code></pre></div><p>The second version is longer because it encodes what was previously undocumented: tax rates are required, null is not acceptable, and an unknown region is a programming error with a message that names the region.</p>
 
 
 
@@ -1067,8 +1065,8 @@ All of them are conditional on shapes the JIT can prove, not blanket speedups; h
 </span></span><span class="line"><span class="cl"><span class="na">dotnet_diagnostic.CA1031.severity</span> <span class="o">=</span> <span class="s">warning # catch Exception (too broad)</span>
 </span></span><span class="line"><span class="cl"><span class="na">dotnet_diagnostic.CA1051.severity</span> <span class="o">=</span> <span class="s">error   # public instance fields</span>
 </span></span><span class="line"><span class="cl"><span class="na">dotnet_diagnostic.CA1825.severity</span> <span class="o">=</span> <span class="s">error   # unnecessary array allocation</span>
-</span></span><span class="line"><span class="cl"><span class="na">dotnet_diagnostic.CS8600.severity</span> <span class="o">=</span> <span class="s">error   # nullable dereference</span>
-</span></span><span class="line"><span class="cl"><span class="na">dotnet_diagnostic.CS8602.severity</span> <span class="o">=</span> <span class="s">error   # possible null reference</span>
+</span></span><span class="line"><span class="cl"><span class="na">dotnet_diagnostic.CS8600.severity</span> <span class="o">=</span> <span class="s">error   # possible null assigned to non-nullable type</span>
+</span></span><span class="line"><span class="cl"><span class="na">dotnet_diagnostic.CS8602.severity</span> <span class="o">=</span> <span class="s">error   # dereference of a possibly null reference</span>
 </span></span></code></pre></div><p>These rules catch bugs that appear in incident reports, not in code review — which is exactly the point.</p>
 
 
@@ -1135,7 +1133,7 @@ All of them are conditional on shapes the JIT can prove, not blanket speedups; h
 <p>This is where the sycophancy shows up.</p>
 <p><strong>Wrong abstraction.</strong> AI reviewers evaluate the code you wrote against its own internal logic. They rarely notice that the abstraction itself is wrong: that the <code>OrderProcessor</code> class is doing three different things and probably should not exist as a single class, that the interface design couples callers to implementation details, that the naming reveals a confused mental model of the domain. Recognizing a wrong abstraction requires understanding the system it lives in and the cost of fixing it later. AI reviewers do not have that context.</p>
 <p><strong>&ldquo;This should be deleted.&rdquo;</strong> The correct review comment for a surprising fraction of pull requests is something like: &ldquo;This feature was not the right call, let&rsquo;s talk before merging.&rdquo; AI reviewers will not write that comment. They review code on its own terms. A well-implemented feature that solves the wrong problem gets a positive AI review, and that feedback loop, repeated over time, shapes how a team thinks about what quality means.</p>
-<p><strong>Systemic patterns across the codebase.</strong> AI reviewers see the diff. They do not know that the same abstraction appeared in three other places and was wrong each time. They do not know that this exact approach was tried and reverted eight months ago, and that the revert commit explains why. Reviewers with codebase history catch this. AI reviewers cannot.</p>
+<p><strong>Systemic patterns across the codebase.</strong> AI reviewers start from the diff. Some, such as Copilot code review, now also gather context from the rest of the repository, but they rarely tell you that the same abstraction appeared in three other places and was wrong each time, or that this exact approach was tried and reverted eight months ago, and that the revert commit explains why. Reviewers with codebase history catch this. AI reviewers usually do not.</p>
 <p><strong>Business logic correctness.</strong> Is this the right formula for calculating the surcharge? Does this authorization check correctly represent the access control model? Is this state machine transition valid given how the domain actually works? AI reviewers can tell you the code is internally consistent. They cannot tell you it is correct relative to what the software is supposed to do. This is not a minor gap. Business logic bugs are often the costliest bugs, and they are invisible to a reviewer that does not understand the business.</p>
 <p><strong>Performance under real load.</strong> AI reviewers flag obvious O(n²) algorithms and missing database indexes in toy examples. They rarely have visibility into the data distribution, the access patterns, or the production load profile that determines whether the code will hold up at scale. The performance review that matters happens in load testing and production, not in the diff view.</p>
 
@@ -1190,8 +1188,8 @@ All of them are conditional on shapes the JIT can prove, not blanket speedups; h
 
 
 
-<h3 id="why-ai-cannot-step-outside-the-diff"><a href="https://daily-devops.net/posts/ai-code-review-is-a-sycophant/#why-ai-cannot-step-outside-the-diff" title="Why AI Cannot Step Outside The Diff">Why AI Cannot Step Outside The Diff</a></h3>
-<p>AI reviewers are more constrained here because they have no option to go beyond the diff. A human reviewer can pull the branch, run it, read the surrounding code, check git history. AI reviewers are limited to what is presented to them.</p>
+<h3 id="why-ai-rarely-steps-outside-the-diff"><a href="https://daily-devops.net/posts/ai-code-review-is-a-sycophant/#why-ai-rarely-steps-outside-the-diff" title="Why AI Rarely Steps Outside The Diff">Why AI Rarely Steps Outside The Diff</a></h3>
+<p>AI reviewers are more constrained here. A human reviewer can pull the branch, run it, read the surrounding code, check git history. Agentic reviewers such as Copilot code review can read other files in the repository, but they still start from the diff and lack the history and intent that never made it into the code.</p>
 <p>This means AI review is structurally better suited to focused, contained changes, and less suited to catching problems that only become visible when you look at the broader context.</p>
 
 
@@ -2788,12 +2786,12 @@ Explored the irreplaceable professional skillset: recognizing execution characte
 </span></span><span class="line"><span class="cl">        <span class="n">OrderStatus</span><span class="p">.</span><span class="n">Pending</span> <span class="p">=&gt;</span> <span class="s">&#34;Order is pending&#34;</span><span class="p">,</span>
 </span></span><span class="line"><span class="cl">        <span class="n">OrderStatus</span><span class="p">.</span><span class="n">Confirmed</span> <span class="p">=&gt;</span> <span class="s">&#34;Order confirmed&#34;</span><span class="p">,</span>
 </span></span><span class="line"><span class="cl">        <span class="n">OrderStatus</span><span class="p">.</span><span class="n">Shipped</span> <span class="p">=&gt;</span> <span class="s">&#34;Order shipped&#34;</span>
-</span></span><span class="line"><span class="cl">        <span class="c1">// Compiler error CS8509: The switch expression does not handle all possible values</span>
+</span></span><span class="line"><span class="cl">        <span class="c1">// Compiler warning CS8509: The switch expression does not handle all possible values</span>
 </span></span><span class="line"><span class="cl">    <span class="p">};</span>
 </span></span><span class="line"><span class="cl"><span class="p">}</span>
-</span></span></code></pre></div><p>The compiler refuses to accept incomplete reasoning. In abstract discussion, you might focus on the &ldquo;normal&rdquo; states and unconsciously ignore edge cases. The compiler forces completeness.</p>
+</span></span></code></pre></div><p>The compiler flags incomplete reasoning, and with <code>TreatWarningsAsErrors</code> it refuses to build. In abstract discussion, you might focus on the &ldquo;normal&rdquo; states and unconsciously ignore edge cases. Treated as an error, the warning forces completeness.</p>
 <p>Or consider cyclomatic complexity analysis built into Visual Studio and available through analyzers. High complexity scores (typically above 10) indicate control flow that&rsquo;s difficult to reason about and test thoroughly. The code analyzer doesn&rsquo;t just flag style violations—it measures cognitive load and highlights where thinking has likely become too tangled to maintain reliably.</p>
-<div class="highlight"><pre tabindex="0" class="chroma"><code class="language-csharp" data-lang="csharp"><span class="line"><span class="cl"><span class="c1">// Complexity: 15 (Warning CS1591)</span>
+<div class="highlight"><pre tabindex="0" class="chroma"><code class="language-csharp" data-lang="csharp"><span class="line"><span class="cl"><span class="c1">// Complexity: 9 (CA1502, once enabled with a lower threshold than the default 25)</span>
 </span></span><span class="line"><span class="cl"><span class="kd">public</span> <span class="kt">decimal</span> <span class="n">CalculateDiscount</span><span class="p">(</span><span class="n">Order</span> <span class="n">order</span><span class="p">,</span> <span class="n">Customer</span> <span class="n">customer</span><span class="p">,</span> <span class="n">DateTime</span> <span class="n">orderDate</span><span class="p">)</span>
 </span></span><span class="line"><span class="cl"><span class="p">{</span>
 </span></span><span class="line"><span class="cl">    <span class="k">if</span> <span class="p">(</span><span class="n">customer</span><span class="p">.</span><span class="n">IsPremium</span><span class="p">)</span>
@@ -2823,7 +2821,7 @@ Explored the irreplaceable professional skillset: recognizing execution characte
 </span></span><span class="line"><span class="cl">    <span class="k">return</span> <span class="m">0m</span><span class="p">;</span>
 </span></span><span class="line"><span class="cl"><span class="p">}</span>
 </span></span></code></pre></div><p>This method might make sense in abstract discussion: &ldquo;We give discounts based on customer status, order size, and date.&rdquo; But complexity analysis reveals what abstract thinking hides—the decision tree is convoluted, error-prone, and unmaintainable.</p>
-<p><strong>Look closer at the logic:</strong> Business rules state that long-term premium customers (6+ years) should get the highest discount (30%) for high-value orders—even better than the December holiday bonus. But a premium customer with 7 years active ordering €1,500 in December only gets 25%—the <code>else if (customer.YearsActive &gt; 5)</code> branch returning 0.20m is <strong>unreachable</strong> because the December check already returned. <strong>The nested if-structure makes the bug invisible in code review but obvious when a test fails:</strong></p>
+<p><strong>Look closer at the logic:</strong> Business rules state that long-term premium customers (6+ years) should get the highest discount (30%) for high-value orders—even better than the December holiday bonus. But a premium customer with 7 years active ordering €1,500 in December only gets 25%—the <code>else if (customer.YearsActive &gt; 5)</code> branch returning 0.20m is <strong>never reached in December</strong> because the December check already returned. <strong>The nested if-structure makes the bug invisible in code review but obvious when a test fails:</strong></p>
 <div class="highlight"><pre tabindex="0" class="chroma"><code class="language-csharp" data-lang="csharp"><span class="line"><span class="cl"><span class="na">[Fact]</span>
 </span></span><span class="line"><span class="cl"><span class="kd">public</span> <span class="k">void</span> <span class="n">CalculateDiscount_LoyalPremiumCustomer_December_ShouldGetLoyaltyBonus</span><span class="p">()</span>
 </span></span><span class="line"><span class="cl"><span class="p">{</span>
@@ -2835,10 +2833,10 @@ Explored the irreplaceable professional skillset: recognizing execution characte
 </span></span><span class="line"><span class="cl">    <span class="kt">var</span> <span class="n">discount</span> <span class="p">=</span> <span class="n">_calculator</span><span class="p">.</span><span class="n">CalculateDiscount</span><span class="p">(</span><span class="n">order</span><span class="p">,</span> <span class="n">customer</span><span class="p">,</span> <span class="n">date</span><span class="p">);</span>
 </span></span><span class="line"><span class="cl">    
 </span></span><span class="line"><span class="cl">    <span class="n">Assert</span><span class="p">.</span><span class="n">Equal</span><span class="p">(</span><span class="m">0.30m</span><span class="p">,</span> <span class="n">discount</span><span class="p">);</span> <span class="c1">// FAILS: Returns 0.25m instead</span>
-</span></span><span class="line"><span class="cl">                                    <span class="c1">// The YearsActive&gt;5 branch is unreachable!</span>
+</span></span><span class="line"><span class="cl">                                    <span class="c1">// The YearsActive&gt;5 branch is never reached in December!</span>
 </span></span><span class="line"><span class="cl"><span class="p">}</span>
 </span></span></code></pre></div><p>The code forces you to confront what clean thinking would have structured differently:</p>
-<div class="highlight"><pre tabindex="0" class="chroma"><code class="language-csharp" data-lang="csharp"><span class="line"><span class="cl"><span class="c1">// Complexity: 4</span>
+<div class="highlight"><pre tabindex="0" class="chroma"><code class="language-csharp" data-lang="csharp"><span class="line"><span class="cl"><span class="c1">// Complexity: 1</span>
 </span></span><span class="line"><span class="cl"><span class="kd">public</span> <span class="kt">decimal</span> <span class="n">CalculateDiscount</span><span class="p">(</span><span class="n">Order</span> <span class="n">order</span><span class="p">,</span> <span class="n">Customer</span> <span class="n">customer</span><span class="p">,</span> <span class="n">DateTime</span> <span class="n">orderDate</span><span class="p">)</span>
 </span></span><span class="line"><span class="cl"><span class="p">{</span>
 </span></span><span class="line"><span class="cl">    <span class="kt">var</span> <span class="n">rules</span> <span class="p">=</span> <span class="k">new</span> <span class="n">DiscountRuleEngine</span><span class="p">()</span>
@@ -2879,7 +2877,7 @@ Explored the irreplaceable professional skillset: recognizing execution characte
 </span></span><span class="line"><span class="cl"><span class="p">}</span>
 </span></span></code></pre></div><p>This code communicates intent clearly. In abstract reasoning, it feels straightforward: &ldquo;Get orders, calculate summaries, sort by total.&rdquo; But execute it with real data and watch database query patterns, memory allocations, and execution time:</p>
 <ul>
-<li>Multiple database round trips per order (N+1 query problem)</li>
+<li>Multiple database round trips per order if navigation properties are lazily loaded (N+1 query problem)</li>
 <li>Repeated calculations over the same collections</li>
 <li>Unnecessary allocations for intermediate collections</li>
 <li>Linear scans for categories on every line item</li>
@@ -2936,12 +2934,12 @@ Explored the irreplaceable professional skillset: recognizing execution characte
 </span></span><span class="line"><span class="cl"><span class="p">{</span>
 </span></span><span class="line"><span class="cl">    <span class="c1">// Test reveals the logic we thought we implemented doesn&#39;t match what we actually coded</span>
 </span></span><span class="line"><span class="cl">    <span class="kt">var</span> <span class="n">customer</span> <span class="p">=</span> <span class="k">new</span> <span class="n">Customer</span> <span class="p">{</span> <span class="n">IsPremium</span> <span class="p">=</span> <span class="kc">true</span><span class="p">,</span> <span class="n">YearsActive</span> <span class="p">=</span> <span class="m">3</span> <span class="p">};</span>
-</span></span><span class="line"><span class="cl">    <span class="kt">var</span> <span class="n">order</span> <span class="p">=</span> <span class="k">new</span> <span class="n">Order</span> <span class="p">{</span> <span class="n">Total</span> <span class="p">=</span> <span class="m">1500</span> <span class="p">};</span>
+</span></span><span class="line"><span class="cl">    <span class="kt">var</span> <span class="n">order</span> <span class="p">=</span> <span class="k">new</span> <span class="n">Order</span> <span class="p">{</span> <span class="n">Total</span> <span class="p">=</span> <span class="m">1000</span> <span class="p">};</span> <span class="c1">// &#34;High value&#34; starts at 1,000</span>
 </span></span><span class="line"><span class="cl">    <span class="kt">var</span> <span class="n">date</span> <span class="p">=</span> <span class="k">new</span> <span class="n">DateTime</span><span class="p">(</span><span class="m">2025</span><span class="p">,</span> <span class="m">12</span><span class="p">,</span> <span class="m">15</span><span class="p">);</span>
 </span></span><span class="line"><span class="cl">    
 </span></span><span class="line"><span class="cl">    <span class="kt">var</span> <span class="n">discount</span> <span class="p">=</span> <span class="n">_calculator</span><span class="p">.</span><span class="n">CalculateDiscount</span><span class="p">(</span><span class="n">order</span><span class="p">,</span> <span class="n">customer</span><span class="p">,</span> <span class="n">date</span><span class="p">);</span>
 </span></span><span class="line"><span class="cl">    
-</span></span><span class="line"><span class="cl">    <span class="n">Assert</span><span class="p">.</span><span class="n">Equal</span><span class="p">(</span><span class="m">0.25m</span><span class="p">,</span> <span class="n">discount</span><span class="p">);</span> <span class="c1">// Fails: Returns 0.15m instead</span>
+</span></span><span class="line"><span class="cl">    <span class="n">Assert</span><span class="p">.</span><span class="n">Equal</span><span class="p">(</span><span class="m">0.25m</span><span class="p">,</span> <span class="n">discount</span><span class="p">);</span> <span class="c1">// Fails: Returns 0.10m instead, because the code checks &gt; 1000, not &gt;= 1000</span>
 </span></span><span class="line"><span class="cl"><span class="p">}</span>
 </span></span></code></pre></div><p>The test didn&rsquo;t catch a bug in isolation—it caught incomplete thinking that manifested as unexpected behavior. Without executable code and explicit testing, that gap stays hidden until production.</p>
 
@@ -2990,9 +2988,9 @@ Explored the irreplaceable professional skillset: recognizing execution characte
 </span></span><span class="line"><span class="cl"><span class="p">}</span>
 </span></span><span class="line"><span class="cl">
 </span></span><span class="line"><span class="cl"><span class="c1">// Results expose reality abstract thinking missed:</span>
-</span></span><span class="line"><span class="cl"><span class="c1">// ConcatenationInLoop:  3,450 μs,  allocated: 2,031,616 B</span>
+</span></span><span class="line"><span class="cl"><span class="c1">// ConcatenationInLoop:  3,450 μs,  allocated: 2,840,456 B</span>
 </span></span><span class="line"><span class="cl"><span class="c1">// StringBuilderInLoop:     45 μs,  allocated:     24,624 B</span>
-</span></span></code></pre></div><p>The difference between &ldquo;seems reasonable&rdquo; and &ldquo;actually performs&rdquo; is 75x execution time and 80x memory allocation. Abstract reasoning deferred these consequences. Executable code and measurement made them visible.</p>
+</span></span></code></pre></div><p>The difference between &ldquo;seems reasonable&rdquo; and &ldquo;actually performs&rdquo; is 75x execution time and 115x memory allocation. Abstract reasoning deferred these consequences. Executable code and measurement made them visible.</p>
 
 
 
@@ -3093,14 +3091,16 @@ Explored the irreplaceable professional skillset: recognizing execution characte
 <h3 id="how-a-pipeline-becomes-a-stairwell"><a href="https://daily-devops.net/posts/kehrwoche-technical-debt/#how-a-pipeline-becomes-a-stairwell" title="How A Pipeline Becomes A Stairwell">How A Pipeline Becomes A Stairwell</a></h3>
 <p>Consider a CI/CD pipeline. Year one, it&rsquo;s ten lines of configuration: trigger on main branch, run the build. Clean. Obvious. Everyone understands it.</p>
 <div class="highlight"><pre tabindex="0" class="chroma"><code class="language-yaml" data-lang="yaml"><span class="line"><span class="cl"><span class="nt">trigger</span><span class="p">:</span><span class="w">
-</span></span></span><span class="line"><span class="cl"><span class="w">  </span><span class="nt">branches</span><span class="p">:</span><span class="w"> </span><span class="p">[</span><span class="l">main]</span><span class="w">
+</span></span></span><span class="line"><span class="cl"><span class="w">  </span><span class="nt">branches</span><span class="p">:</span><span class="w">
+</span></span></span><span class="line"><span class="cl"><span class="w">    </span><span class="nt">include</span><span class="p">:</span><span class="w"> </span><span class="p">[</span><span class="l">main]</span><span class="w">
 </span></span></span><span class="line"><span class="cl"><span class="nt">steps</span><span class="p">:</span><span class="w">
 </span></span></span><span class="line"><span class="cl"><span class="w">  </span>- <span class="nt">task</span><span class="p">:</span><span class="w"> </span><span class="l">DotNetCoreCLI@2</span><span class="w">
 </span></span></span></code></pre></div><p>Three years later, it&rsquo;s dirty, slow, and fragile. Every team has added exceptions to accommodate their needs. Flaky tests are skipped. Build steps are conditionally executed based on branch names. Maintenance tasks are shoehorned into the pipeline because &ldquo;there&rsquo;s no better place.&rdquo; The configuration file has ballooned to hundreds of lines.</p>
 <div class="highlight"><pre tabindex="0" class="chroma"><code class="language-yaml" data-lang="yaml"><span class="line"><span class="cl"><span class="nt">trigger</span><span class="p">:</span><span class="w">
-</span></span></span><span class="line"><span class="cl"><span class="w">  </span><span class="nt">branches</span><span class="p">:</span><span class="w"> </span><span class="p">[</span><span class="l">main, release/*, hotfix/*]</span><span class="w">
+</span></span></span><span class="line"><span class="cl"><span class="w">  </span><span class="nt">branches</span><span class="p">:</span><span class="w">
+</span></span></span><span class="line"><span class="cl"><span class="w">    </span><span class="nt">include</span><span class="p">:</span><span class="w"> </span><span class="p">[</span><span class="l">main, release/*, hotfix/*]</span><span class="w">
 </span></span></span><span class="line"><span class="cl"><span class="w">  </span><span class="nt">paths</span><span class="p">:</span><span class="w">
-</span></span></span><span class="line"><span class="cl"><span class="w">    </span><span class="nt">exclude</span><span class="p">:</span><span class="w"> </span><span class="p">[</span><span class="l">docs/*, &#39;*.md&#39;, &#39;!critical.md&#39;]</span><span class="w">
+</span></span></span><span class="line"><span class="cl"><span class="w">    </span><span class="nt">exclude</span><span class="p">:</span><span class="w"> </span><span class="p">[</span><span class="l">docs/*, &#39;*.md&#39;]</span><span class="w">
 </span></span></span><span class="line"><span class="cl"><span class="nt">steps</span><span class="p">:</span><span class="w">
 </span></span></span><span class="line"><span class="cl"><span class="w">  </span>- <span class="nt">task</span><span class="p">:</span><span class="w"> </span><span class="l">DotNetCoreCLI@2</span><span class="w">
 </span></span></span><span class="line"><span class="cl"><span class="w">    </span><span class="nt">condition</span><span class="p">:</span><span class="w"> </span><span class="l">and(succeeded(), ne(variables[&#39;Skip.Build&#39;], &#39;true&#39;))</span><span class="w">
@@ -3189,7 +3189,7 @@ Explored the irreplaceable professional skillset: recognizing execution characte
 <h2 id="your-tuesday-morning-a-true-story"><a href="https://daily-devops.net/posts/alphabet-soup-file-formats/#your-tuesday-morning-a-true-story" title="Your Tuesday Morning: A True Story">Your Tuesday Morning: A True Story</a></h2>
 <p>It&rsquo;s 9 AM. You&rsquo;re debugging why the Kubernetes deployment failed overnight. The YAML looked perfect. Indentation? Check. Syntax? Check. The problem? Someone used <code>NO</code> as an environment variable value. YAML helpfully parsed it as boolean <code>false</code>. Your pod never started.</p>
 <p>By 10 AM, you&rsquo;re fixing the CSV export that accounting requested. Excel mangled the employee IDs—turned <code>00123</code> into <code>123</code>, converted the date column into something unrecognizable, and decided that gene names like <code>SEPT2</code> are obviously September 2nd.</p>
-<p>At 11 AM, the build pipeline breaks because someone added a trailing comma to <code>appsettings.json</code>. JSON doesn&rsquo;t allow those. The error message is cryptic. The fix takes 30 seconds. Finding it took 20 minutes.</p>
+<p>At 11 AM, the build pipeline breaks because someone added a trailing comma to <code>package.json</code>. JSON doesn&rsquo;t allow those. The error message is cryptic. The fix takes 30 seconds. Finding it took 20 minutes.</p>
 <p>Lunch is spent explaining to a junior dev why we have YAML for CI/CD, JSON for app config, TOML for the Rust tool, INI for the legacy service, and CSV for data exports. &ldquo;Can&rsquo;t we just pick one?&rdquo; they ask.</p>
 <p>No. We can&rsquo;t. This is software development in 2025.</p>
 
@@ -3264,7 +3264,7 @@ Explored the irreplaceable professional skillset: recognizing execution characte
 
 
 <h3 id="toon-designed-for-ai"><a href="https://daily-devops.net/posts/alphabet-soup-file-formats/#toon-designed-for-ai" title="TOON: Designed for AI"><strong>TOON: Designed for AI</strong></a></h3>
-<p>Token-Oriented Object Notation emerged in 2025 specifically to solve LLM generation problems.</p>
+<p>Token-Oriented Object Notation emerged in 2025 specifically to feed structured data to LLMs with fewer tokens.</p>
 <p>~40% fewer tokens than JSON. Explicit <code>[N]</code> array lengths and <code>{fields}</code> headers give AI models clear guardrails. Better accuracy (74% vs JSON&rsquo;s 70%) because the schema is baked into the syntax.</p>
 <p>It&rsquo;s &ldquo;JSON optimized for transformer models.&rdquo; Human-readable like YAML, compact like CSV, schema-aware like XML.</p>
 <p><strong>Verdict:</strong> If you&rsquo;re building systems where LLMs frequently generate structured data, TOON might save you. Otherwise, wait to see if it gains traction.</p>
@@ -3282,7 +3282,7 @@ Explored the irreplaceable professional skillset: recognizing execution characte
 
 
 <h3 id="bson-the-binary-option"><a href="https://daily-devops.net/posts/alphabet-soup-file-formats/#bson-the-binary-option" title="BSON: The Binary Option"><strong>BSON: The Binary Option</strong></a></h3>
-<p>Binary JSON. Optimized for machine efficiency. Fast parsing. Compact storage.</p>
+<p>Binary JSON. Optimized for machine efficiency. Fast parsing and traversal. Not necessarily smaller than JSON.</p>
 <p>Open it in a text editor? Gibberish. It&rsquo;s for databases (MongoDB), not human editing.</p>
 <p><strong>Verdict:</strong> Right tool for the right job. Don&rsquo;t hand-edit BSON.</p>
 
@@ -3312,7 +3312,7 @@ Explored the irreplaceable professional skillset: recognizing execution characte
 <p>YAML? Disaster. Whitespace sensitivity, implicit type conversions, multiple valid representations—LLMs generate frequently invalid YAML. The <em>structure</em> looks right, but subtle indentation errors or quoting mistakes break parsing.</p>
 <p>This drove OpenAI to mandate JSON-only for function calling. Not because engineers are lazy. Because JSON has <strong>one correct way</strong>, and models can learn it reliably.</p>
 <p>The irony: we designed YAML for human convenience. AI exposed that &ldquo;flexibility&rdquo; creates too many ways to fail.</p>
-<p>TOON exists specifically to solve this. Explicit schema headers, deterministic structure, fewer tokens. It&rsquo;s pragmatic engineering: &ldquo;YAML breaks AI, JSON works but is verbose, so let&rsquo;s design something in between that models can generate correctly.&rdquo;</p>
+<p>TOON mainly targets the data you send to the model. Explicit schema headers, deterministic structure, fewer tokens. It&rsquo;s pragmatic engineering: &ldquo;YAML breaks AI, JSON works but is verbose, so let&rsquo;s design something in between that models can read cheaply and reliably.&rdquo;</p>
 
 
 
@@ -3643,7 +3643,7 @@ Fix one piece of technical debt this week—not next quarter. .NET 10, analyzers
 <p>You can start the year like every other year—good intentions, abandoned by February. Or you can actually change something.</p>
 <p>Not by adopting the newest framework. Not by rewriting everything in the latest architectural pattern. By making the unsexy choice: Fix one thing at a time. Add tests as you go. Enable analyzers. Refactor when you touch code, not &ldquo;next quarter.&rdquo;</p>
 <p>.NET 9&rsquo;s <a href="https://devblogs.microsoft.com/dotnet/performance-improvements-in-net-9/" target="_blank" rel="noopener external noreferrer">performance improvements</a> are real—LINQ is faster, JSON serialization allocates less, the JIT is smarter. Migrating from .NET 6 or 8 is straightforward. Most teams can do it in days.</p>
-<p>C# 13&rsquo;s params collections and field keyword are fine. Use them where they help. Ignore them where they don&rsquo;t.</p>
+<p>C# 13&rsquo;s params collections and C# 14&rsquo;s field keyword are fine. Use them where they help. Ignore them where they don&rsquo;t.</p>
 <p>Azure&rsquo;s container and serverless offerings are stable now. Pick what fits your team&rsquo;s expertise. Ignore what Hacker News says is &ldquo;modern.&rdquo;</p>
 <p>AI integration will be 2026&rsquo;s buzzword. Most will be snake oil. Some—like GitHub Copilot for boilerplate—actually helps. Don&rsquo;t chase hype. Solve real problems.</p>
 
@@ -3755,10 +3755,10 @@ Fix one piece of technical debt this week—not next quarter. .NET 10, analyzers
       <title>Power of Ten Rules: More Relevant Than Ever for .NET</title>
       <pubDate>Wed, 10 Dec 2025 16:45:00 +0100</pubDate>
       <dc:creator>Martin Stühmer</dc:creator>
-      <description>Gerard Holzmann’s Power of Ten rules prevented spacecraft failures and exposed Toyota’s fatal throttle bugs. Four rules transfer directly to C# with superior enforcement. Three become irrelevant thanks to the managed runtime.
+      <description>Gerard Holzmann’s Power of Ten rules were written for spacecraft software and later used to assess Toyota’s throttle control code. Four rules transfer directly to C# with superior enforcement. Three become irrelevant thanks to the managed runtime.
 The verdict: These principles aren’t just valid. They’re finally enforceable without heroic manual effort.
 </description>
-      <content:encoded><![CDATA[<p>When someone handed me <a href="https://spinroot.com/gerard/pdf/P10.pdf" target="_blank" rel="noopener external noreferrer">Gerard Holzmann&rsquo;s &ldquo;Power of Ten&rdquo;</a> rules and asked whether they still apply to C# 10/.NET, my answer was immediate: Absolutely, and we can enforce them better than Gerard Holzmann could have dreamed in 2006. The Power of Ten originated at NASA&rsquo;s Jet Propulsion Laboratory for safety-critical C code in spacecraft systems. Not academic theory—principles where violations kill people. NASA&rsquo;s <a href="https://users.ece.cmu.edu/~koopman/pubs/koopman14_toyota_ua_slides.pdf" target="_blank" rel="noopener external noreferrer">2010 technical assessment of Toyota&rsquo;s electronic throttle control</a> found 243 violations contributing to unintended acceleration deaths. When prosecutors examine catastrophic embedded failures, these ten rules are the baseline for &ldquo;did you even try?&rdquo;</p>
+      <content:encoded><![CDATA[<p>When someone handed me <a href="https://spinroot.com/gerard/pdf/P10.pdf" target="_blank" rel="noopener external noreferrer">Gerard Holzmann&rsquo;s &ldquo;Power of Ten&rdquo;</a> rules and asked whether they still apply to C# 10/.NET, my answer was immediate: Absolutely, and we can enforce them better than Gerard Holzmann could have dreamed in 2006. The Power of Ten originated at NASA&rsquo;s Jet Propulsion Laboratory for safety-critical C code in spacecraft systems. Not academic theory—principles where violations kill people. NASA&rsquo;s <a href="https://users.ece.cmu.edu/~koopman/pubs/koopman14_toyota_ua_slides.pdf" target="_blank" rel="noopener external noreferrer">2010 technical assessment of Toyota&rsquo;s electronic throttle control</a> found 243 violations of these rules in Toyota&rsquo;s code. NASA found no evidence of an electronic defect capable of causing dangerous high-speed unintended acceleration; expert witnesses later disputed that in court. When prosecutors examine catastrophic embedded failures, these ten rules are the baseline for &ldquo;did you even try?&rdquo;</p>
 <p>What&rsquo;s changed in two decades? In 2006, following these rules meant discipline, manual code reviews, and static analysis tools at $5,000 per seat. You verified bounded loops by hand, tracked pointer indirection with spreadsheets, enforced function length through policy documents nobody read. I&rsquo;ve reviewed enough legacy embedded code to know most teams failed. The tooling wasn&rsquo;t there, and manual enforcement doesn&rsquo;t scale past three developers. Modern C# flips this completely. Roslyn analyzers catch violations at compile time—before code review, before testing, before anyone debugs at 2 AM wondering why the production system locked up. Nullable reference types enforce null-safety that C developers achieved through religious discipline and hope. The type system makes pointer arithmetic bugs physically impossible. Built into the compiler, zero additional cost, enforced automatically.</p>
 <p>The catch—and there&rsquo;s always a catch—is that not every rule translates directly. The managed runtime fundamentally rewrites what&rsquo;s dangerous and what&rsquo;s safe. Dynamic allocation is forbidden in embedded systems but powers every .NET framework feature. Recursion crashes spacecraft but handles expression trees beautifully when the CLR manages your stack. The real question isn&rsquo;t &ldquo;do these rules apply to C#?&rdquo; It&rsquo;s &ldquo;how do modern language features enforce the underlying principles better than 2006 C ever could?&rdquo; Let&rsquo;s examine each rule systematically.</p>
 
@@ -3777,17 +3777,19 @@ The verdict: These principles aren’t just valid. They’re finally enforceable
 <div class="highlight"><pre tabindex="0" class="chroma"><code class="language-csharp" data-lang="csharp"><span class="line"><span class="cl"><span class="c1">// Acceptable use case: breaking out of nested loops</span>
 </span></span><span class="line"><span class="cl"><span class="kd">private</span> <span class="kt">bool</span> <span class="n">TryFindPosition</span><span class="p">(</span><span class="kt">int</span><span class="p">[,]</span> <span class="n">matrix</span><span class="p">,</span> <span class="kt">int</span> <span class="n">target</span><span class="p">,</span> <span class="k">out</span> <span class="p">(</span><span class="kt">int</span> <span class="n">row</span><span class="p">,</span> <span class="kt">int</span> <span class="n">col</span><span class="p">)</span> <span class="n">position</span><span class="p">)</span>
 </span></span><span class="line"><span class="cl"><span class="p">{</span>
-</span></span><span class="line"><span class="cl">    <span class="k">for</span> <span class="p">(</span><span class="kt">int</span> <span class="n">i</span> <span class="p">=</span> <span class="m">0</span><span class="p">;</span> <span class="n">i</span> <span class="p">&lt;</span> <span class="n">rows</span><span class="p">;</span> <span class="n">i</span><span class="p">++)</span>
+</span></span><span class="line"><span class="cl">    <span class="k">for</span> <span class="p">(</span><span class="kt">int</span> <span class="n">i</span> <span class="p">=</span> <span class="m">0</span><span class="p">;</span> <span class="n">i</span> <span class="p">&lt;</span> <span class="n">matrix</span><span class="p">.</span><span class="n">GetLength</span><span class="p">(</span><span class="m">0</span><span class="p">);</span> <span class="n">i</span><span class="p">++)</span>
 </span></span><span class="line"><span class="cl">    <span class="p">{</span>
-</span></span><span class="line"><span class="cl">        <span class="k">for</span> <span class="p">(</span><span class="kt">int</span> <span class="n">j</span> <span class="p">=</span> <span class="m">0</span><span class="p">;</span> <span class="n">j</span> <span class="p">&lt;</span> <span class="n">cols</span><span class="p">;</span> <span class="n">j</span><span class="p">++)</span>
+</span></span><span class="line"><span class="cl">        <span class="k">for</span> <span class="p">(</span><span class="kt">int</span> <span class="n">j</span> <span class="p">=</span> <span class="m">0</span><span class="p">;</span> <span class="n">j</span> <span class="p">&lt;</span> <span class="n">matrix</span><span class="p">.</span><span class="n">GetLength</span><span class="p">(</span><span class="m">1</span><span class="p">);</span> <span class="n">j</span><span class="p">++)</span>
 </span></span><span class="line"><span class="cl">        <span class="p">{</span>
 </span></span><span class="line"><span class="cl">            <span class="k">if</span> <span class="p">(</span><span class="n">matrix</span><span class="p">[</span><span class="n">i</span><span class="p">,</span> <span class="n">j</span><span class="p">]</span> <span class="p">==</span> <span class="n">target</span><span class="p">)</span>
 </span></span><span class="line"><span class="cl">            <span class="p">{</span>
+</span></span><span class="line"><span class="cl">                <span class="n">position</span> <span class="p">=</span> <span class="p">(</span><span class="n">i</span><span class="p">,</span> <span class="n">j</span><span class="p">);</span>
 </span></span><span class="line"><span class="cl">                <span class="k">goto</span> <span class="n">found</span><span class="p">;</span>
 </span></span><span class="line"><span class="cl">            <span class="p">}</span>
 </span></span><span class="line"><span class="cl">        <span class="p">}</span>
 </span></span><span class="line"><span class="cl">    <span class="p">}</span>
 </span></span><span class="line"><span class="cl">
+</span></span><span class="line"><span class="cl">    <span class="n">position</span> <span class="p">=</span> <span class="k">default</span><span class="p">;</span>
 </span></span><span class="line"><span class="cl">    <span class="k">return</span> <span class="kc">false</span><span class="p">;</span>
 </span></span><span class="line"><span class="cl">
 </span></span><span class="line"><span class="cl">    <span class="n">found</span><span class="p">:</span>
@@ -3816,7 +3818,7 @@ The verdict: These principles aren’t just valid. They’re finally enforceable
 
 
 <h3 id="whats-different"><a href="https://daily-devops.net/posts/dotnet-power-of-ten-rules/#whats-different" title="What&rsquo;s Different">What&rsquo;s Different</a></h3>
-<p><strong>Recursion</strong> tells a completely different story. The JIT compiler doesn&rsquo;t guarantee tail-call optimization like F# does. Still valuable for tree structures, parsing, algorithms where iterative alternatives become unreadable spaghetti. Key difference? Stack overflows throw exceptions you can catch and handle. In embedded C, stack overflow crashes the spacecraft. No recovery, no logging, just silence.</p>
+<p><strong>Recursion</strong> tells a completely different story. The JIT compiler doesn&rsquo;t guarantee tail-call optimization like F# does. Still valuable for tree structures, parsing, algorithms where iterative alternatives become unreadable spaghetti. But a stack overflow is just as fatal as in embedded C: <code>StackOverflowException</code> can&rsquo;t be caught with <code>try</code>/<code>catch</code>, and the runtime terminates the process. The only difference is that .NET prints a stack trace before it dies.</p>
 <div class="highlight"><pre tabindex="0" class="chroma"><code class="language-csharp" data-lang="csharp"><span class="line"><span class="cl"><span class="c1">// Recursion is perfectly acceptable for bounded structures</span>
 </span></span><span class="line"><span class="cl"><span class="kd">public</span> <span class="n">TreeNode</span><span class="p">?</span> <span class="n">Find</span><span class="p">(</span><span class="n">TreeNode</span><span class="p">?</span> <span class="n">node</span><span class="p">,</span> <span class="kt">int</span> <span class="k">value</span><span class="p">)</span>
 </span></span><span class="line"><span class="cl"><span class="p">{</span>
@@ -3845,7 +3847,7 @@ The verdict: These principles aren’t just valid. They’re finally enforceable
 </span></span><span class="line"><span class="cl">
 </span></span><span class="line"><span class="cl">    <span class="k">return</span> <span class="kc">null</span><span class="p">;</span>
 </span></span><span class="line"><span class="cl"><span class="p">}</span>
-</span></span></code></pre></div><p><strong>Verdict:</strong> Use recursion where it makes sense, but be aware of stack depth. Avoid <code>goto</code> unless you have a compelling reason. The .NET runtime gives you safety nets that embedded C never had.</p>
+</span></span></code></pre></div><p><strong>Verdict:</strong> Use recursion where it makes sense, but limit the depth, because no safety net catches a stack overflow. Avoid <code>goto</code> unless you have a compelling reason.</p>
 
 
 
@@ -3879,7 +3881,7 @@ The verdict: These principles aren’t just valid. They’re finally enforceable
 </span></span><span class="line"><span class="cl">        <span class="k">await</span> <span class="n">Task</span><span class="p">.</span><span class="n">Delay</span><span class="p">(</span><span class="m">100</span><span class="p">,</span> <span class="n">cts</span><span class="p">.</span><span class="n">Token</span><span class="p">);</span>
 </span></span><span class="line"><span class="cl">    <span class="p">}</span>
 </span></span><span class="line"><span class="cl"><span class="p">}</span>
-</span></span></code></pre></div><p>Modern .NET provides powerful static analysis through <a href="https://learn.microsoft.com/en-us/dotnet/fundamentals/code-analysis/overview" target="_blank" rel="noopener external noreferrer">Roslyn analyzers</a> that can detect unbounded loops during compilation. Enable nullable reference types and the latest analysis level to catch these issues early:</p>
+</span></span></code></pre></div><p>Modern .NET provides powerful static analysis through <a href="https://learn.microsoft.com/en-us/dotnet/fundamentals/code-analysis/overview" target="_blank" rel="noopener external noreferrer">Roslyn analyzers</a>, but no built-in rule detects unbounded loops, so loop bounds remain a code review topic. Nullable reference types and the latest analysis level catch other defects early:</p>
 <div class="highlight"><pre tabindex="0" class="chroma"><code class="language-xml" data-lang="xml"><span class="line"><span class="cl"><span class="nt">&lt;PropertyGroup&gt;</span>
 </span></span><span class="line"><span class="cl">    <span class="nt">&lt;Nullable&gt;</span>enable<span class="nt">&lt;/Nullable&gt;</span>
 </span></span><span class="line"><span class="cl">    <span class="nt">&lt;AnalysisLevel&gt;</span>latest<span class="nt">&lt;/AnalysisLevel&gt;</span>
@@ -3937,7 +3939,7 @@ The verdict: These principles aren’t just valid. They’re finally enforceable
 </span></span><span class="line"><span class="cl">    <span class="n">buffer</span><span class="p">[</span><span class="n">i</span><span class="p">]</span> <span class="p">=</span> <span class="n">ComputeValue</span><span class="p">(</span><span class="n">i</span><span class="p">);</span>
 </span></span><span class="line"><span class="cl"><span class="p">}</span>
 </span></span><span class="line"><span class="cl"><span class="n">ProcessData</span><span class="p">(</span><span class="n">buffer</span><span class="p">);</span>
-</span></span></code></pre></div><p><strong>Critical constraints:</strong> Stack allocations come with three important limitations. First, analyzer rule <a href="https://learn.microsoft.com/en-us/dotnet/fundamentals/code-analysis/quality-rules/ca2014" target="_blank" rel="noopener external noreferrer">CA2014</a> prevents using <code>stackalloc</code> inside loops to avoid stack overflow. Second, keep allocations small (under 1KB recommended) since stack space is limited. Third, <code>Span&lt;T&gt;</code> can&rsquo;t escape method scope: attempting to return it produces compiler error <a href="https://learn.microsoft.com/en-us/dotnet/csharp/language-reference/compiler-messages/ref-safety-errors" target="_blank" rel="noopener external noreferrer">CS8347</a>. For data that needs to escape, use <code>Memory&lt;T&gt;</code> or arrays instead.</p>
+</span></span></code></pre></div><p><strong>Critical constraints:</strong> Stack allocations come with three important limitations. First, analyzer rule <a href="https://learn.microsoft.com/en-us/dotnet/fundamentals/code-analysis/quality-rules/ca2014" target="_blank" rel="noopener external noreferrer">CA2014</a> prevents using <code>stackalloc</code> inside loops to avoid stack overflow. Second, keep allocations small (under 1KB recommended) since stack space is limited. Third, <code>Span&lt;T&gt;</code> can&rsquo;t escape method scope: attempting to return a stack-allocated span produces a <a href="https://learn.microsoft.com/en-us/dotnet/csharp/language-reference/compiler-messages/ref-safety-errors" target="_blank" rel="noopener external noreferrer">ref safety error</a> such as CS8352. For data that needs to escape, use <code>Memory&lt;T&gt;</code> or arrays instead.</p>
 
 
 
@@ -4009,7 +4011,7 @@ The verdict: These principles aren’t just valid. They’re finally enforceable
 
 
 <h3 id="modern-enforcement-tools"><a href="https://daily-devops.net/posts/dotnet-power-of-ten-rules/#modern-enforcement-tools" title="Modern Enforcement Tools">Modern Enforcement Tools</a></h3>
-<p>Unlike 2006 C, modern tooling enforces this automatically. The <a href="https://learn.microsoft.com/en-us/dotnet/fundamentals/code-analysis/quality-rules/ca1505" target="_blank" rel="noopener external noreferrer">CA1505 analyzer rule</a> flags unmaintainable code based on cyclomatic complexity and maintainability index. Configure it in <code>.editorconfig</code> to treat violations as warnings, ensuring your team maintains digestible function sizes without manual review.</p>
+<p>Modern tooling helps here, but not with a line limit out of the box. The <a href="https://learn.microsoft.com/en-us/dotnet/fundamentals/code-analysis/quality-rules/ca1505" target="_blank" rel="noopener external noreferrer">CA1505 analyzer rule</a> flags code with a low maintainability index, calculated from lines of code, program volume, and cyclomatic complexity. It is disabled by default, so enable it as a warning in <code>.editorconfig</code>. With its default threshold of 10 it only catches extreme cases: a hard limit such as 60 lines needs a third-party rule, for example Sonar&rsquo;s S138.</p>
 <p><strong>Local functions</strong> reduce the need for small private methods:</p>
 <div class="highlight"><pre tabindex="0" class="chroma"><code class="language-csharp" data-lang="csharp"><span class="line"><span class="cl"><span class="kd">public</span> <span class="n">IEnumerable</span><span class="p">&lt;</span><span class="n">Order</span><span class="p">&gt;</span> <span class="n">GetRecentOrders</span><span class="p">(</span><span class="n">Customer</span> <span class="n">customer</span><span class="p">)</span>
 </span></span><span class="line"><span class="cl"><span class="p">{</span>
@@ -4043,7 +4045,7 @@ The verdict: These principles aren’t just valid. They’re finally enforceable
 </span></span><span class="line"><span class="cl">    <span class="c1">// Compiler enforces non-null at compile time</span>
 </span></span><span class="line"><span class="cl">    <span class="kd">public</span> <span class="n">OrderResult</span> <span class="n">Process</span><span class="p">(</span><span class="n">Order</span> <span class="n">order</span><span class="p">,</span> <span class="n">Customer</span> <span class="n">customer</span><span class="p">)</span>
 </span></span><span class="line"><span class="cl">    <span class="p">{</span>
-</span></span><span class="line"><span class="cl">        <span class="c1">// No runtime null check needed - compiler guarantees non-null</span>
+</span></span><span class="line"><span class="cl">        <span class="c1">// Compiler warns callers in nullable-aware code; public APIs still need a runtime check</span>
 </span></span><span class="line"><span class="cl">        <span class="kt">var</span> <span class="n">total</span> <span class="p">=</span> <span class="n">order</span><span class="p">.</span><span class="n">Items</span><span class="p">.</span><span class="n">Sum</span><span class="p">(</span><span class="n">i</span> <span class="p">=&gt;</span> <span class="n">i</span><span class="p">.</span><span class="n">Price</span><span class="p">);</span>
 </span></span><span class="line"><span class="cl">
 </span></span><span class="line"><span class="cl">        <span class="c1">// Nullable warns if customer.Email might be null</span>
@@ -4061,12 +4063,12 @@ The verdict: These principles aren’t just valid. They’re finally enforceable
 <div class="highlight"><pre tabindex="0" class="chroma"><code class="language-csharp" data-lang="csharp"><span class="line"><span class="cl"><span class="kd">public</span> <span class="k">void</span> <span class="n">ProcessPayment</span><span class="p">(</span><span class="kt">decimal</span> <span class="n">amount</span><span class="p">,</span> <span class="n">PaymentMethod</span> <span class="n">method</span><span class="p">)</span>
 </span></span><span class="line"><span class="cl"><span class="p">{</span>
 </span></span><span class="line"><span class="cl">    <span class="n">ArgumentNullException</span><span class="p">.</span><span class="n">ThrowIfNull</span><span class="p">(</span><span class="n">method</span><span class="p">);</span>  <span class="c1">// .NET 6+</span>
-</span></span><span class="line"><span class="cl">    <span class="n">ArgumentOutOfRangeException</span><span class="p">.</span><span class="n">ThrowIfNegativeOrZero</span><span class="p">(</span><span class="n">amount</span><span class="p">);</span>
+</span></span><span class="line"><span class="cl">    <span class="n">ArgumentOutOfRangeException</span><span class="p">.</span><span class="n">ThrowIfNegativeOrZero</span><span class="p">(</span><span class="n">amount</span><span class="p">);</span>  <span class="c1">// .NET 8+</span>
 </span></span><span class="line"><span class="cl">
 </span></span><span class="line"><span class="cl">    <span class="c1">// Business logic here</span>
 </span></span><span class="line"><span class="cl"><span class="p">}</span>
 </span></span><span class="line"><span class="cl">
-</span></span><span class="line"><span class="cl"><span class="c1">// Pre-.NET 6 equivalent</span>
+</span></span><span class="line"><span class="cl"><span class="c1">// Equivalent for older frameworks</span>
 </span></span><span class="line"><span class="cl"><span class="kd">public</span> <span class="k">void</span> <span class="n">ProcessPayment</span><span class="p">(</span><span class="kt">decimal</span> <span class="n">amount</span><span class="p">,</span> <span class="n">PaymentMethod</span> <span class="n">method</span><span class="p">)</span>
 </span></span><span class="line"><span class="cl"><span class="p">{</span>
 </span></span><span class="line"><span class="cl">    <span class="k">if</span> <span class="p">(</span><span class="n">method</span> <span class="k">is</span> <span class="kc">null</span><span class="p">)</span>
@@ -4088,7 +4090,7 @@ The verdict: These principles aren’t just valid. They’re finally enforceable
 </span></span><span class="line"><span class="cl">
 </span></span><span class="line"><span class="cl">    <span class="n">Debug</span><span class="p">.</span><span class="n">Assert</span><span class="p">(</span><span class="n">account</span><span class="p">.</span><span class="n">Balance</span> <span class="p">&gt;=</span> <span class="m">0</span><span class="p">,</span> <span class="s">&#34;Balance should never go negative&#34;</span><span class="p">);</span>
 </span></span><span class="line"><span class="cl"><span class="p">}</span>
-</span></span></code></pre></div><p><strong>Key difference:</strong> <code>Debug.Assert</code> is removed in Release builds, making it suitable for checking invariants during development without runtime cost. For mission-critical code, consider <a href="https://learn.microsoft.com/en-us/dotnet/framework/debug-trace-profile/code-contracts" target="_blank" rel="noopener external noreferrer">Code Contracts</a> which provide formal preconditions, postconditions, and object invariants with static verification support.</p>
+</span></span></code></pre></div><p><strong>Key difference:</strong> <code>Debug.Assert</code> is removed in Release builds, making it suitable for checking invariants during development without runtime cost. For mission-critical code, keep explicit guard clauses that also run in Release builds. <a href="https://learn.microsoft.com/en-us/dotnet/framework/debug-trace-profile/code-contracts" target="_blank" rel="noopener external noreferrer">Code Contracts</a> are no alternative: they are specific to .NET Framework and not supported in .NET 5 and later.</p>
 
 
 
@@ -4104,8 +4106,8 @@ The verdict: These principles aren’t just valid. They’re finally enforceable
 </span></span><span class="line"><span class="cl">    <span class="n">OrderStatus</span><span class="p">.</span><span class="n">Shipped</span> <span class="p">=&gt;</span> <span class="s">&#34;Order has been shipped&#34;</span><span class="p">,</span>
 </span></span><span class="line"><span class="cl">    <span class="n">OrderStatus</span><span class="p">.</span><span class="n">Delivered</span> <span class="p">=&gt;</span> <span class="s">&#34;Order delivered&#34;</span><span class="p">,</span>
 </span></span><span class="line"><span class="cl">    <span class="n">OrderStatus</span><span class="p">.</span><span class="n">Cancelled</span> <span class="p">=&gt;</span> <span class="s">&#34;Order cancelled&#34;</span><span class="p">,</span>
-</span></span><span class="line"><span class="cl">    <span class="c1">// Compiler error if any enum value is missing (with warnings enabled)</span>
-</span></span><span class="line"><span class="cl">    <span class="p">}</span>
+</span></span><span class="line"><span class="cl">    <span class="c1">// CS8509 warns if a named enum value is missing; CS8524 warns about unnamed values like (OrderStatus)42</span>
+</span></span><span class="line"><span class="cl">    <span class="p">};</span>
 </span></span><span class="line"><span class="cl"><span class="p">}</span>
 </span></span></code></pre></div><p><strong>Verdict:</strong> Use nullable reference types for compile-time null safety, guard clauses for parameter validation, and <code>Debug.Assert</code> for invariants. This gives you better than &ldquo;two assertions per function&rdquo;: you get enforcement at compile time where possible, and runtime checks where needed.</p>
 
@@ -4164,10 +4166,10 @@ The verdict: These principles aren’t just valid. They’re finally enforceable
 <div class="highlight"><pre tabindex="0" class="chroma"><code class="language-csharp" data-lang="csharp"><span class="line"><span class="cl"><span class="c1">// Scope limited to when pattern matches</span>
 </span></span><span class="line"><span class="cl"><span class="k">if</span> <span class="p">(</span><span class="n">obj</span> <span class="k">is</span> <span class="n">Customer</span> <span class="p">{</span> <span class="n">IsActive</span><span class="p">:</span> <span class="kc">true</span> <span class="p">}</span> <span class="n">customer</span><span class="p">)</span>
 </span></span><span class="line"><span class="cl"><span class="p">{</span>
-</span></span><span class="line"><span class="cl">    <span class="c1">// &#39;customer&#39; only exists in this block</span>
+</span></span><span class="line"><span class="cl">    <span class="c1">// &#39;customer&#39; is definitely assigned in this block</span>
 </span></span><span class="line"><span class="cl">    <span class="n">ProcessCustomer</span><span class="p">(</span><span class="n">customer</span><span class="p">);</span>
 </span></span><span class="line"><span class="cl"><span class="p">}</span>
-</span></span><span class="line"><span class="cl"><span class="c1">// &#39;customer&#39; doesn&#39;t exist here</span>
+</span></span><span class="line"><span class="cl"><span class="c1">// &#39;customer&#39; is still in scope here, but unassigned: reading it is error CS0165</span>
 </span></span><span class="line"><span class="cl">
 </span></span><span class="line"><span class="cl"><span class="c1">// Switch expressions with declaration patterns</span>
 </span></span><span class="line"><span class="cl"><span class="kt">var</span> <span class="n">discount</span> <span class="p">=</span> <span class="n">order</span> <span class="k">switch</span>
@@ -4196,7 +4198,7 @@ The verdict: These principles aren’t just valid. They’re finally enforceable
 </span></span><span class="line"><span class="cl">    <span class="p">}</span>
 </span></span><span class="line"><span class="cl"><span class="p">}</span>
 </span></span><span class="line"><span class="cl">
-</span></span><span class="line"><span class="cl"><span class="c1">// Good: using declaration limits scope</span>
+</span></span><span class="line"><span class="cl"><span class="c1">// Good: using statement limits scope</span>
 </span></span><span class="line"><span class="cl"><span class="kd">public</span> <span class="kd">async</span> <span class="n">Task</span><span class="p">&lt;</span><span class="kt">string</span><span class="p">&gt;</span> <span class="n">ReadConfig</span><span class="p">()</span>
 </span></span><span class="line"><span class="cl"><span class="p">{</span>
 </span></span><span class="line"><span class="cl">    <span class="k">using</span> <span class="p">(</span><span class="kt">var</span> <span class="n">stream</span> <span class="p">=</span> <span class="n">File</span><span class="p">.</span><span class="n">OpenRead</span><span class="p">(</span><span class="s">&#34;config.json&#34;</span><span class="p">))</span>
@@ -4213,7 +4215,7 @@ The verdict: These principles aren’t just valid. They’re finally enforceable
 </span></span><span class="line"><span class="cl">    <span class="k">return</span> <span class="k">await</span> <span class="n">ReadFromStream</span><span class="p">(</span><span class="n">stream</span><span class="p">);</span>
 </span></span><span class="line"><span class="cl">    <span class="c1">// stream disposed at end of method automatically</span>
 </span></span><span class="line"><span class="cl"><span class="p">}</span>
-</span></span></code></pre></div><p><strong>Verdict:</strong> More relevant than ever. Pattern matching limits scope automatically. Using declarations prevent resource leaks. Block-scoped variables can&rsquo;t escape their intended lifetime. C# 10&rsquo;s file-scoped namespaces extend this principle to namespace declarations—one less level of indentation, one less place for variables to hide.</p>
+</span></span></code></pre></div><p><strong>Verdict:</strong> More relevant than ever. Pattern matching prevents reading a variable before it is assigned. Using declarations prevent resource leaks. Block-scoped variables can&rsquo;t escape their intended lifetime. C# 10&rsquo;s file-scoped namespaces extend this principle to namespace declarations—one less level of indentation, one less place for variables to hide.</p>
 
 
 
@@ -4412,7 +4414,7 @@ The verdict: These principles aren’t just valid. They’re finally enforceable
 </span></span><span class="line"><span class="cl">    <span class="kd">private</span> <span class="kd">static</span> <span class="kd">extern</span> <span class="kt">bool</span> <span class="n">ShowWindow</span><span class="p">(</span><span class="n">IntPtr</span> <span class="n">hWnd</span><span class="p">,</span> <span class="kt">int</span> <span class="n">nCmdShow</span><span class="p">);</span>
 </span></span><span class="line"><span class="cl"><span class="cp">#elif</span> <span class="n">LINUX</span>
 </span></span><span class="line"><span class="cl"><span class="na">    [DllImport(&#34;libX11.so&#34;)]</span>
-</span></span><span class="line"><span class="cl">    <span class="kd">private</span> <span class="kd">static</span> <span class="kd">extern</span> <span class="kt">int</span> <span class="n">XOpenDisplay</span><span class="p">(</span><span class="kt">string</span> <span class="n">display_name</span><span class="p">);</span>
+</span></span><span class="line"><span class="cl">    <span class="kd">private</span> <span class="kd">static</span> <span class="kd">extern</span> <span class="n">IntPtr</span> <span class="n">XOpenDisplay</span><span class="p">(</span><span class="kt">string</span> <span class="n">display_name</span><span class="p">);</span>
 </span></span><span class="line"><span class="cl"><span class="cp">#endif</span>
 </span></span></code></pre></div><p><strong>Verdict:</strong> C#&rsquo;s preprocessor is already minimal by design. Use it for debug-only code and platform-specific implementations. For everything else, use dependency injection and configuration.</p>
 
@@ -4528,7 +4530,7 @@ The verdict: These principles aren’t just valid. They’re finally enforceable
 </span></span><span class="line"><span class="cl">    <span class="nt">&lt;AnalysisLevel&gt;</span>latest<span class="nt">&lt;/AnalysisLevel&gt;</span>
 </span></span><span class="line"><span class="cl">    <span class="nt">&lt;EnforceCodeStyleInBuild&gt;</span>true<span class="nt">&lt;/EnforceCodeStyleInBuild&gt;</span>
 </span></span><span class="line"><span class="cl">
-</span></span><span class="line"><span class="cl">    <span class="c">&lt;!-- Enable specific analyzer categories --&gt;</span>
+</span></span><span class="line"><span class="cl">    <span class="c">&lt;!-- Enable all code quality rules by default --&gt;</span>
 </span></span><span class="line"><span class="cl">    <span class="nt">&lt;AnalysisMode&gt;</span>All<span class="nt">&lt;/AnalysisMode&gt;</span>
 </span></span><span class="line"><span class="cl"><span class="nt">&lt;/PropertyGroup&gt;</span>
 </span></span></code></pre></div>
@@ -4588,7 +4590,7 @@ The verdict: These principles aren’t just valid. They’re finally enforceable
 			<tr>
 					<td>4. Max 60 lines per function</td>
 					<td><strong>Absolutely valid</strong></td>
-					<td>Enable <a href="https://learn.microsoft.com/en-us/dotnet/fundamentals/code-analysis/quality-rules/ca1505" target="_blank" rel="noopener external noreferrer">CA1505</a>, use local functions, extract methods</td>
+					<td>Use local functions, extract methods, a third-party line limit rule such as Sonar S138; <a href="https://learn.microsoft.com/en-us/dotnet/fundamentals/code-analysis/quality-rules/ca1505" target="_blank" rel="noopener external noreferrer">CA1505</a> for extreme cases</td>
 			</tr>
 			<tr>
 					<td>5. Two assertions per function</td>
@@ -4725,49 +4727,42 @@ What code metrics actually measure, how to configure them properly, and (more im
 <p><strong>Solution or Project Level</strong>: Right-click on the solution or project in Solution Explorer, then select <strong>Analyze and Code Cleanup</strong> followed by <strong>Calculate Code Metrics</strong>. This gives you a basic overview, though frankly the results window is a masterclass in wasted screen real estate.</p>
 </li>
 <li>
-<p><strong>EditorConfig Configuration</strong>: For more meaningful control, use <code>.editorconfig</code> to configure specific metric thresholds:</p>
+<p><strong>EditorConfig Configuration</strong>: For more meaningful control, enable the metric rules in <code>.editorconfig</code> (they are off by default) and set the thresholds in a <code>CodeMetricsConfig.txt</code> file:</p>
 </li>
 </ol>
-<div class="highlight"><pre tabindex="0" class="chroma"><code class="language-ini" data-lang="ini"><span class="line"><span class="cl"><span class="c1"># Code metrics configuration</span>
-</span></span><span class="line"><span class="cl"><span class="k">[*.cs]</span>
-</span></span><span class="line"><span class="cl">
-</span></span><span class="line"><span class="cl"><span class="c1"># Cyclomatic complexity warning threshold</span>
+<div class="highlight"><pre tabindex="0" class="chroma"><code class="language-ini" data-lang="ini"><span class="line"><span class="cl"><span class="k">[*.cs]</span>
 </span></span><span class="line"><span class="cl"><span class="na">dotnet_diagnostic.CA1502.severity</span> <span class="o">=</span> <span class="s">warning</span>
-</span></span><span class="line"><span class="cl"><span class="na">dotnet_code_quality.CA1502.cyclomatic_complexity</span> <span class="o">=</span> <span class="s">25</span>
-</span></span><span class="line"><span class="cl">
-</span></span><span class="line"><span class="cl"><span class="c1"># Maintainability index warning threshold</span>
-</span></span><span class="line"><span class="cl"><span class="na">dotnet_diagnostic.CA1501.severity</span> <span class="o">=</span> <span class="s">warning</span>
-</span></span><span class="line"><span class="cl"><span class="na">dotnet_code_quality.CA1501.maintainability_index</span> <span class="o">=</span> <span class="s">15</span>
-</span></span><span class="line"><span class="cl">
-</span></span><span class="line"><span class="cl"><span class="c1"># Maximum lines of code per method</span>
-</span></span><span class="line"><span class="cl"><span class="na">dotnet_diagnostic.CA1505.severity</span> <span class="o">=</span> <span class="s">suggestion</span>
-</span></span><span class="line"><span class="cl"><span class="na">dotnet_code_quality.CA1505.lines_of_code</span> <span class="o">=</span> <span class="s">100</span>
-</span></span></code></pre></div>
+</span></span><span class="line"><span class="cl"><span class="na">dotnet_diagnostic.CA1505.severity</span> <span class="o">=</span> <span class="s">warning</span>
+</span></span></code></pre></div><div class="highlight"><pre tabindex="0" class="chroma"><code class="language-text" data-lang="text"><span class="line"><span class="cl"># CodeMetricsConfig.txt: complexity above 25, maintainability index below 15
+</span></span><span class="line"><span class="cl">CA1502: 25
+</span></span><span class="line"><span class="cl">CA1505: 15
+</span></span></code></pre></div><p>Register the file in the project with <code>&lt;AdditionalFiles Include=&quot;CodeMetricsConfig.txt&quot; /&gt;</code> inside an <code>&lt;ItemGroup&gt;</code>.</p>
+
 
 
 
 <h3 id="the-ca1509-rule-understanding-invalid-configuration"><a href="https://daily-devops.net/posts/code-metrics-configuration/#the-ca1509-rule-understanding-invalid-configuration" title="The CA1509 Rule: Understanding Invalid Configuration">The CA1509 Rule: Understanding Invalid Configuration</a></h3>
-<p>Microsoft&rsquo;s documentation on <strong>CA1509</strong> addresses a specific but genuinely important issue: <strong>invalid analyzer configuration values</strong>. This rule fires when you&rsquo;ve misconfigured code analysis settings, typically by:</p>
+<p>Microsoft&rsquo;s documentation on <strong>CA1509</strong> addresses a specific but genuinely important issue: <strong>invalid entries in <code>CodeMetricsConfig.txt</code></strong>. This rule fires when you&rsquo;ve misconfigured metric thresholds, typically by:</p>
 <ul>
 <li>Providing non-numeric values where numbers are expected</li>
-<li>Using values outside acceptable ranges</li>
-<li>Specifying invalid enumeration values</li>
+<li>Using negative values</li>
+<li>Naming an unknown rule ID or symbol kind</li>
 </ul>
 <p>Example of <strong>invalid configuration</strong> (that will silently fail in older tooling):</p>
-<div class="highlight"><pre tabindex="0" class="chroma"><code class="language-ini" data-lang="ini"><span class="line"><span class="cl"><span class="c1"># WRONG: Non-numeric value</span>
-</span></span><span class="line"><span class="cl"><span class="na">dotnet_code_quality.CA1502.cyclomatic_complexity</span> <span class="o">=</span> <span class="s">high</span>
+<div class="highlight"><pre tabindex="0" class="chroma"><code class="language-text" data-lang="text"><span class="line"><span class="cl"># WRONG: Non-numeric value
+</span></span><span class="line"><span class="cl">CA1502: high
 </span></span><span class="line"><span class="cl">
-</span></span><span class="line"><span class="cl"><span class="c1"># WRONG: Value out of range</span>
-</span></span><span class="line"><span class="cl"><span class="na">dotnet_code_quality.CA1502.cyclomatic_complexity</span> <span class="o">=</span> <span class="s">-5</span>
+</span></span><span class="line"><span class="cl"># WRONG: Negative value
+</span></span><span class="line"><span class="cl">CA1502(Method): -5
 </span></span><span class="line"><span class="cl">
-</span></span><span class="line"><span class="cl"><span class="c1"># WRONG: Invalid severity level</span>
-</span></span><span class="line"><span class="cl"><span class="na">dotnet_diagnostic.CA1502.severity</span> <span class="o">=</span> <span class="s">critical</span>
+</span></span><span class="line"><span class="cl"># WRONG: Unknown symbol kind
+</span></span><span class="line"><span class="cl">CA1502(Class): 25
 </span></span></code></pre></div><p>Correct configuration:</p>
-<div class="highlight"><pre tabindex="0" class="chroma"><code class="language-ini" data-lang="ini"><span class="line"><span class="cl"><span class="c1"># CORRECT: Numeric value in valid range</span>
-</span></span><span class="line"><span class="cl"><span class="na">dotnet_code_quality.CA1502.cyclomatic_complexity</span> <span class="o">=</span> <span class="s">25</span>
+<div class="highlight"><pre tabindex="0" class="chroma"><code class="language-text" data-lang="text"><span class="line"><span class="cl"># CORRECT: Non-negative number
+</span></span><span class="line"><span class="cl">CA1502: 25
 </span></span><span class="line"><span class="cl">
-</span></span><span class="line"><span class="cl"><span class="c1"># CORRECT: Valid severity level</span>
-</span></span><span class="line"><span class="cl"><span class="na">dotnet_diagnostic.CA1502.severity</span> <span class="o">=</span> <span class="s">warning</span>
+</span></span><span class="line"><span class="cl"># CORRECT: Valid symbol kind
+</span></span><span class="line"><span class="cl">CA1502(Method): 25
 </span></span></code></pre></div><p>The CA1509 rule exists precisely because <strong>silent failures in configuration can lead to dangerously false confidence</strong>. You might genuinely believe you&rsquo;ve enforced strict complexity limits when, in reality, your misconfiguration has effectively disabled the checks entirely. In a previous role, our team operated for three months under the assumption that our code quality gates were being enforced. They weren&rsquo;t. A single typo (<code>warnin</code> instead of <code>warning</code>) in the <code>.editorconfig</code> had neutered the entire setup. Nobody noticed until a code review caught something that should have been flagged automatically.</p>
 <p>This is particularly insidious in team environments where configuration files are committed to source control. A typo or misunderstanding propagates across the entire team, systematically undermining code quality initiatives without anyone noticing until much later. Usually someone eventually asks &ldquo;Why isn&rsquo;t this rule triggering?&rdquo; and then you discover that your quality process has been theatre for weeks or months.</p>
 
@@ -4777,7 +4772,7 @@ What code metrics actually measure, how to configure them properly, and (more im
 <h3 id="project-level-configuration"><a href="https://daily-devops.net/posts/code-metrics-configuration/#project-level-configuration" title="Project-Level Configuration">Project-Level Configuration</a></h3>
 <p>For comprehensive control, configure code metrics in your <code>.csproj</code> or <code>Directory.Build.props</code> file:</p>
 <div class="highlight"><pre tabindex="0" class="chroma"><code class="language-xml" data-lang="xml"><span class="line"><span class="cl"><span class="nt">&lt;PropertyGroup&gt;</span>
-</span></span><span class="line"><span class="cl">  <span class="c">&lt;!-- Enable all code analysis rules --&gt;</span>
+</span></span><span class="line"><span class="cl">  <span class="c">&lt;!-- Enable the built-in .NET analyzers with their default rule set --&gt;</span>
 </span></span><span class="line"><span class="cl">  <span class="nt">&lt;EnableNETAnalyzers&gt;</span>true<span class="nt">&lt;/EnableNETAnalyzers&gt;</span>
 </span></span><span class="line"><span class="cl">  <span class="nt">&lt;AnalysisLevel&gt;</span>latest<span class="nt">&lt;/AnalysisLevel&gt;</span>
 </span></span><span class="line"><span class="cl">  <span class="nt">&lt;EnforceCodeStyleInBuild&gt;</span>true<span class="nt">&lt;/EnforceCodeStyleInBuild&gt;</span>
@@ -4787,7 +4782,7 @@ What code metrics actually measure, how to configure them properly, and (more im
 </span></span><span class="line"><span class="cl"><span class="nt">&lt;/PropertyGroup&gt;</span>
 </span></span><span class="line"><span class="cl">
 </span></span><span class="line"><span class="cl"><span class="nt">&lt;ItemGroup&gt;</span>
-</span></span><span class="line"><span class="cl">  <span class="c">&lt;!-- Add code analysis package for additional metrics --&gt;</span>
+</span></span><span class="line"><span class="cl">  <span class="c">&lt;!-- Optional: pins the analyzer version. The SDK already ships the same metric rules --&gt;</span>
 </span></span><span class="line"><span class="cl">  <span class="nt">&lt;PackageReference</span> <span class="na">Include=</span><span class="s">&#34;Microsoft.CodeAnalysis.NetAnalyzers&#34;</span> <span class="na">Version=</span><span class="s">&#34;8.0.0&#34;</span> <span class="nt">/&gt;</span>
 </span></span><span class="line"><span class="cl"><span class="nt">&lt;/ItemGroup&gt;</span>
 </span></span></code></pre></div><p>This configuration ensures that:</p>
@@ -4809,7 +4804,7 @@ What code metrics actually measure, how to configure them properly, and (more im
 <h3 id="example-1-the-high-complexity-coordinator"><a href="https://daily-devops.net/posts/code-metrics-configuration/#example-1-the-high-complexity-coordinator" title="Example 1: The High-Complexity Coordinator">Example 1: The High-Complexity Coordinator</a></h3>
 <div class="highlight"><pre tabindex="0" class="chroma"><code class="language-csharp" data-lang="csharp"><span class="line"><span class="cl"><span class="kd">public</span> <span class="kd">async</span> <span class="n">Task</span><span class="p">&lt;</span><span class="n">OrderResult</span><span class="p">&gt;</span> <span class="n">ProcessOrderAsync</span><span class="p">(</span><span class="n">OrderRequest</span> <span class="n">request</span><span class="p">)</span>
 </span></span><span class="line"><span class="cl"><span class="p">{</span>
-</span></span><span class="line"><span class="cl">    <span class="c1">// Cyclomatic Complexity: 18</span>
+</span></span><span class="line"><span class="cl">    <span class="c1">// Cyclomatic Complexity: 18 in the original method (8 in this simplified version)</span>
 </span></span><span class="line"><span class="cl">
 </span></span><span class="line"><span class="cl">    <span class="k">if</span> <span class="p">(</span><span class="n">request</span> <span class="p">==</span> <span class="kc">null</span><span class="p">)</span>
 </span></span><span class="line"><span class="cl">        <span class="k">throw</span> <span class="k">new</span> <span class="n">ArgumentNullException</span><span class="p">(</span><span class="k">nameof</span><span class="p">(</span><span class="n">request</span><span class="p">));</span>
@@ -4850,11 +4845,11 @@ What code metrics actually measure, how to configure them properly, and (more im
 <h3 id="example-2-the-deceptively-simple-method"><a href="https://daily-devops.net/posts/code-metrics-configuration/#example-2-the-deceptively-simple-method" title="Example 2: The Deceptively Simple Method">Example 2: The Deceptively Simple Method</a></h3>
 <div class="highlight"><pre tabindex="0" class="chroma"><code class="language-csharp" data-lang="csharp"><span class="line"><span class="cl"><span class="kd">public</span> <span class="kt">int</span> <span class="n">CalculateDiscount</span><span class="p">(</span><span class="n">Customer</span> <span class="n">customer</span><span class="p">,</span> <span class="n">Order</span> <span class="n">order</span><span class="p">)</span>
 </span></span><span class="line"><span class="cl"><span class="p">{</span>
-</span></span><span class="line"><span class="cl">    <span class="c1">// Cyclomatic Complexity: 3</span>
+</span></span><span class="line"><span class="cl">    <span class="c1">// Cyclomatic Complexity: 5</span>
 </span></span><span class="line"><span class="cl">    <span class="k">return</span> <span class="p">(</span><span class="n">customer</span><span class="p">.</span><span class="n">Tier</span> <span class="p">==</span> <span class="s">&#34;Gold&#34;</span> <span class="p">&amp;&amp;</span> <span class="n">order</span><span class="p">.</span><span class="n">Total</span> <span class="p">&gt;</span> <span class="m">1000</span><span class="p">)</span> <span class="p">?</span> <span class="m">20</span> <span class="p">:</span>
 </span></span><span class="line"><span class="cl">           <span class="p">(</span><span class="n">customer</span><span class="p">.</span><span class="n">Tier</span> <span class="p">==</span> <span class="s">&#34;Silver&#34;</span> <span class="p">&amp;&amp;</span> <span class="n">order</span><span class="p">.</span><span class="n">Total</span> <span class="p">&gt;</span> <span class="m">500</span><span class="p">)</span> <span class="p">?</span> <span class="m">10</span> <span class="p">:</span> <span class="m">0</span><span class="p">;</span>
 </span></span><span class="line"><span class="cl"><span class="p">}</span>
-</span></span></code></pre></div><p><strong>Metric</strong>: Cyclomatic complexity of 3</p>
+</span></span></code></pre></div><p><strong>Metric</strong>: Cyclomatic complexity of 5</p>
 <p><strong>Tool Recommendation</strong>: Acceptable, no action needed</p>
 <p><strong>Reality</strong>: This nested ternary operator is significantly harder to understand than its complexity suggests. The metric doesn&rsquo;t capture cognitive load. This should be refactored into explicit if/else blocks or (better) a strategy pattern, despite having &ldquo;acceptable&rdquo; metrics. Low complexity doesn&rsquo;t automatically mean readable code.</p>
 
@@ -4896,15 +4891,11 @@ What code metrics actually measure, how to configure them properly, and (more im
 
 <h3 id="1-set-contextual-thresholds"><a href="https://daily-devops.net/posts/code-metrics-configuration/#1-set-contextual-thresholds" title="1. Set Contextual Thresholds">1. Set Contextual Thresholds</a></h3>
 <p>Don&rsquo;t use Microsoft&rsquo;s default thresholds blindly. They were probably set by someone who never maintained a real-world enterprise application. Analyze your actual codebase and set realistic limits based on what you&rsquo;re building:</p>
-<div class="highlight"><pre tabindex="0" class="chroma"><code class="language-ini" data-lang="ini"><span class="line"><span class="cl"><span class="k">[*.cs]</span>
-</span></span><span class="line"><span class="cl"><span class="c1"># More lenient for coordinators and facades</span>
-</span></span><span class="line"><span class="cl"><span class="na">dotnet_code_quality.CA1502.cyclomatic_complexity</span> <span class="o">=</span> <span class="s">25</span>
-</span></span><span class="line"><span class="cl">
-</span></span><span class="line"><span class="cl"><span class="c1"># Stricter for business logic</span>
-</span></span><span class="line"><span class="cl"><span class="k">[**/Domain/**.cs]</span>
-</span></span><span class="line"><span class="cl"><span class="na">dotnet_code_quality.CA1502.cyclomatic_complexity</span> <span class="o">=</span> <span class="s">15</span>
-</span></span><span class="line"><span class="cl">
-</span></span><span class="line"><span class="cl"><span class="c1"># Most lenient for generated code</span>
+<div class="highlight"><pre tabindex="0" class="chroma"><code class="language-text" data-lang="text"><span class="line"><span class="cl"># CodeMetricsConfig.txt in projects with coordinators and facades: more lenient
+</span></span><span class="line"><span class="cl">CA1502(Method): 25
+</span></span></code></pre></div><div class="highlight"><pre tabindex="0" class="chroma"><code class="language-text" data-lang="text"><span class="line"><span class="cl"># CodeMetricsConfig.txt in domain projects: stricter
+</span></span><span class="line"><span class="cl">CA1502(Method): 15
+</span></span></code></pre></div><div class="highlight"><pre tabindex="0" class="chroma"><code class="language-ini" data-lang="ini"><span class="line"><span class="cl"><span class="c1"># .editorconfig: off for generated code</span>
 </span></span><span class="line"><span class="cl"><span class="k">[**/Generated/**.cs]</span>
 </span></span><span class="line"><span class="cl"><span class="na">dotnet_diagnostic.CA1502.severity</span> <span class="o">=</span> <span class="s">none</span>
 </span></span></code></pre></div>
@@ -4926,11 +4917,9 @@ What code metrics actually measure, how to configure them properly, and (more im
 
 <h3 id="3-track-trends-not-absolutes"><a href="https://daily-devops.net/posts/code-metrics-configuration/#3-track-trends-not-absolutes" title="3. Track Trends, Not Absolutes">3. Track Trends, Not Absolutes</a></h3>
 <p>Focus on whether metrics are improving or degrading over time, not on hitting specific numbers. A codebase where average complexity is gradually decreasing is healthier than one where you&rsquo;ve arbitrarily set thresholds that everyone routinely suppresses:</p>
-<div class="highlight"><pre tabindex="0" class="chroma"><code class="language-xml" data-lang="xml"><span class="line"><span class="cl"><span class="c">&lt;!-- Ratchet approach: prevent regression --&gt;</span>
-</span></span><span class="line"><span class="cl"><span class="nt">&lt;PropertyGroup&gt;</span>
-</span></span><span class="line"><span class="cl">  <span class="nt">&lt;MaxAllowedCyclomaticComplexity&gt;</span>25<span class="nt">&lt;/MaxAllowedCyclomaticComplexity&gt;</span>
-</span></span><span class="line"><span class="cl">  <span class="c">&lt;!-- Gradually decrease this threshold over time --&gt;</span>
-</span></span><span class="line"><span class="cl"><span class="nt">&lt;/PropertyGroup&gt;</span>
+<div class="highlight"><pre tabindex="0" class="chroma"><code class="language-text" data-lang="text"><span class="line"><span class="cl"># CodeMetricsConfig.txt, ratchet approach: prevent regression
+</span></span><span class="line"><span class="cl"># Gradually decrease this threshold over time
+</span></span><span class="line"><span class="cl">CA1502: 25
 </span></span></code></pre></div>
 
 
@@ -4939,7 +4928,7 @@ What code metrics actually measure, how to configure them properly, and (more im
 <p>Ensure your <code>.editorconfig</code> and project settings are actually valid and doing what you think they&rsquo;re doing:</p>
 <div class="highlight"><pre tabindex="0" class="chroma"><code class="language-bash" data-lang="bash"><span class="line"><span class="cl"><span class="c1"># Build with warnings as errors to catch configuration issues</span>
 </span></span><span class="line"><span class="cl">dotnet build /p:TreatWarningsAsErrors<span class="o">=</span><span class="nb">true</span>
-</span></span></code></pre></div><p>This will cause CA1509 violations (invalid configuration) to break the build, preventing those silent failures that undermine your entire quality process.</p>
+</span></span></code></pre></div><p>Once CA1509 is enabled in a <code>.globalconfig</code> file (<code>is_global = true</code> and <code>dotnet_diagnostic.CA1509.severity = warning</code>), violations (invalid configuration) break the build, preventing those silent failures that undermine your entire quality process.</p>
 
 
 
@@ -5012,7 +5001,7 @@ What code metrics actually measure, how to configure them properly, and (more im
 .NET 10 is here, and for once, Microsoft didn’t oversell it. LTS support through 2028, JIT improvements that actually matter, and C# 14 features that won’t rewrite your architecture. Here’s what you need to know before migrating.
 </description>
       <content:encoded><![CDATA[<p><strong>Microsoft wants you to believe .NET 10 is boring. They&rsquo;re right — and that&rsquo;s the best news we&rsquo;ve had in years.</strong></p>
-<p>After the aggressive pace of .NET 6 through 9, Microsoft has shipped something different: a Long-Term Support release that doesn&rsquo;t try to reinvent the platform. No experimental APIs. No architectural pivots. Just <strong>runtime improvements, compiler optimizations, and tooling refinements</strong> that production systems actually need.</p>
+<p>After the aggressive pace of .NET 6 through 9, Microsoft has shipped something different: a Long-Term Support release that doesn&rsquo;t try to reinvent the platform. Hardly any experimental APIs. No architectural pivots. Just <strong>runtime improvements, compiler optimizations, and tooling refinements</strong> that production systems actually need.</p>
 <p>.NET 10 extends support through <strong>November 2028</strong> — three full years of stability. For teams still recovering from the .NET 8 to .NET 9 migration cycle, that timeline feels like relief.</p>
 <p>But let&rsquo;s be clear: this isn&rsquo;t innovation theater. It&rsquo;s <strong>engineering maturity</strong>. And if you&rsquo;ve been chasing framework updates instead of shipping features, this LTS window is your chance to catch up.</p>
 
@@ -5027,15 +5016,17 @@ What code metrics actually measure, how to configure them properly, and (more im
 
 
 <h3 id="what-actually-improved"><a href="https://daily-devops.net/posts/dotnet-10-released/#what-actually-improved" title="What Actually Improved">What Actually Improved</a></h3>
-<p>The JIT compiler now performs <strong>physical promotion</strong> of struct members — meaning fewer memory indirections and tighter cache locality. It inlines array interface calls more aggressively and applies <strong>advanced loop vectorization</strong> using AVX 10.2 instructions where supported.</p>
+<p>The JIT compiler extends <strong>physical promotion</strong> of struct members to arguments that share a register, meaning fewer round trips through memory. It devirtualizes and inlines array interface calls and uses graph-based <strong>loop inversion</strong>, which feeds loop cloning and unrolling. AVX 10.2 intrinsics are included too, but disabled by default because no capable hardware is available yet.</p>
 <p><strong>Translated:</strong> your hot paths get faster without code changes.</p>
 <p>Here&rsquo;s a minimal example showing the new <code>Span&lt;T&gt;</code> conversion improvements in C# 14:</p>
-<div class="highlight"><pre tabindex="0" class="chroma"><code class="language-csharp" data-lang="csharp"><span class="line"><span class="cl"><span class="c1">// C# 13: Manual conversion required</span>
-</span></span><span class="line"><span class="cl"><span class="n">ReadOnlySpan</span><span class="p">&lt;</span><span class="kt">char</span><span class="p">&gt;</span> <span class="n">oldWay</span> <span class="p">=</span> <span class="n">myString</span><span class="p">.</span><span class="n">AsSpan</span><span class="p">();</span>
+<div class="highlight"><pre tabindex="0" class="chroma"><code class="language-csharp" data-lang="csharp"><span class="line"><span class="cl"><span class="kt">int</span><span class="p">[]</span> <span class="n">numbers</span> <span class="p">=</span> <span class="p">[</span><span class="m">1</span><span class="p">,</span> <span class="m">2</span><span class="p">,</span> <span class="m">3</span><span class="p">];</span>
 </span></span><span class="line"><span class="cl">
-</span></span><span class="line"><span class="cl"><span class="c1">// C# 14: Implicit conversion from string</span>
-</span></span><span class="line"><span class="cl"><span class="n">ReadOnlySpan</span><span class="p">&lt;</span><span class="kt">char</span><span class="p">&gt;</span> <span class="n">newWay</span> <span class="p">=</span> <span class="n">myString</span><span class="p">;</span>
-</span></span></code></pre></div><p>Subtle? Yes. But in tight loops processing text-heavy workloads, these small reductions in allocations add up.</p>
+</span></span><span class="line"><span class="cl"><span class="c1">// C# 13: Manual conversion required to call a span extension method</span>
+</span></span><span class="line"><span class="cl"><span class="kt">bool</span> <span class="n">oldWay</span> <span class="p">=</span> <span class="n">numbers</span><span class="p">.</span><span class="n">AsSpan</span><span class="p">().</span><span class="n">StartsWith</span><span class="p">([</span><span class="m">1</span><span class="p">,</span> <span class="m">2</span><span class="p">]);</span>
+</span></span><span class="line"><span class="cl">
+</span></span><span class="line"><span class="cl"><span class="c1">// C# 14: The array converts implicitly, even as an extension method receiver</span>
+</span></span><span class="line"><span class="cl"><span class="kt">bool</span> <span class="n">newWay</span> <span class="p">=</span> <span class="n">numbers</span><span class="p">.</span><span class="n">StartsWith</span><span class="p">([</span><span class="m">1</span><span class="p">,</span> <span class="m">2</span><span class="p">]);</span>
+</span></span></code></pre></div><p>Subtle? Yes. But it makes the allocation-free span overloads the easy choice, and in tight loops processing text-heavy workloads that adds up.</p>
 
 
 
@@ -5082,13 +5073,15 @@ What code metrics actually measure, how to configure them properly, and (more im
 
 
 <h3 id="field-backed-properties"><a href="https://daily-devops.net/posts/dotnet-10-released/#field-backed-properties" title="Field-Backed Properties">Field-Backed Properties</a></h3>
-<p>Previously, auto-properties couldn&rsquo;t expose their backing fields. Now they can:</p>
+<p>Previously, property accessors couldn&rsquo;t reference the compiler-generated backing field. Now they can:</p>
 <div class="highlight"><pre tabindex="0" class="chroma"><code class="language-csharp" data-lang="csharp"><span class="line"><span class="cl"><span class="kd">public</span> <span class="k">class</span> <span class="nc">Configuration</span>
 </span></span><span class="line"><span class="cl"><span class="p">{</span>
-</span></span><span class="line"><span class="cl">    <span class="kd">public</span> <span class="kt">string</span> <span class="n">ApiKey</span> <span class="p">{</span> <span class="k">get</span><span class="p">;</span> <span class="k">set</span><span class="p">;</span> <span class="p">}</span>
-</span></span><span class="line"><span class="cl">
-</span></span><span class="line"><span class="cl">    <span class="c1">// C# 14: Access the backing field directly</span>
-</span></span><span class="line"><span class="cl">    <span class="kd">public</span> <span class="k">void</span> <span class="n">ClearSensitiveData</span> <span class="p">=&gt;</span> <span class="n">field</span> <span class="p">=</span> <span class="kc">null</span><span class="p">;</span> <span class="c1">// &#39;field&#39; keyword references backing field</span>
+</span></span><span class="line"><span class="cl">    <span class="c1">// C# 14: &#39;field&#39; references the compiler-generated backing field</span>
+</span></span><span class="line"><span class="cl">    <span class="kd">public</span> <span class="kt">string?</span> <span class="n">ApiKey</span>
+</span></span><span class="line"><span class="cl">    <span class="p">{</span>
+</span></span><span class="line"><span class="cl">        <span class="k">get</span><span class="p">;</span>
+</span></span><span class="line"><span class="cl">        <span class="k">set</span> <span class="p">=&gt;</span> <span class="n">field</span> <span class="p">=</span> <span class="k">value</span><span class="p">?.</span><span class="n">Trim</span><span class="p">();</span>
+</span></span><span class="line"><span class="cl">    <span class="p">}</span>
 </span></span><span class="line"><span class="cl"><span class="p">}</span>
 </span></span></code></pre></div><p>Small change, but it eliminates the need for manual backing fields when you need direct access.</p>
 
@@ -5107,7 +5100,7 @@ What code metrics actually measure, how to configure them properly, and (more im
 
 
 <h3 id="whats-still-missing"><a href="https://daily-devops.net/posts/dotnet-10-released/#whats-still-missing" title="What&rsquo;s Still Missing">What&rsquo;s Still Missing</a></h3>
-<p>No async LINQ. No discriminated unions. No pipeline operators.</p>
+<p>No discriminated unions. No pipeline operators.</p>
 <p>Some will call that conservative. I call it <strong>discipline</strong>. C# 14 doesn&rsquo;t rewrite the language — it sharpens the tools we already use.</p>
 
 
@@ -5122,9 +5115,9 @@ What code metrics actually measure, how to configure them properly, and (more im
 <h3 id="the-breaking-changes-youll-actually-hit"><a href="https://daily-devops.net/posts/dotnet-10-released/#the-breaking-changes-youll-actually-hit" title="The Breaking Changes You&rsquo;ll Actually Hit">The Breaking Changes You&rsquo;ll Actually Hit</a></h3>
 <p>Microsoft lists 47 breaking changes. Most won&rsquo;t affect you. These will:</p>
 <ol>
-<li><strong>ASP.NET Core middleware order enforcement</strong> — if you relied on loose ordering, expect build warnings (and potential runtime surprises).</li>
-<li><strong>Entity Framework Core query translation changes</strong> — some LINQ queries that compiled in EF 8 now require client-side evaluation.</li>
-<li><strong>JsonSerializer default behavior shifts</strong> — particularly around null-handling and type discriminators in polymorphic scenarios.</li>
+<li><strong>ASP.NET Core cookie authentication on API endpoints</strong>: unauthenticated requests to known API endpoints now get a 401 or 403 instead of a redirect to the login page.</li>
+<li><strong>Entity Framework Core query translation changes</strong>: parameterized collections (<code>ids.Contains(...)</code>) are now sent as individual SQL parameters instead of one JSON array, which can change query plans.</li>
+<li><strong>JsonSerializer validation</strong>: types with a property name that conflicts with a metadata property such as <code>$type</code> or a custom type discriminator now throw an <code>InvalidOperationException</code>.</li>
 </ol>
 <p>None of these are blockers. But they will surface during integration testing if you skip unit coverage.</p>
 
@@ -5152,7 +5145,7 @@ What code metrics actually measure, how to configure them properly, and (more im
 <li>Validate Docker base images if you&rsquo;re containerized (<code>mcr.microsoft.com/dotnet/aspnet:10.0</code>)</li>
 <li>Audit custom Roslyn analyzers — some may not support C# 14 yet</li>
 </ul>
-<p>Run your full test suite. Then run it again with diagnostics enabled. If you see warnings about obsolete APIs, address them now — they&rsquo;ll become errors in .NET 11.</p>
+<p>Run your full test suite. Then run it again with diagnostics enabled. If you see warnings about obsolete APIs, address them now, because obsolete APIs can turn into errors or disappear in a later release.</p>
 
 
 
@@ -5160,7 +5153,7 @@ What code metrics actually measure, how to configure them properly, and (more im
 <h3 id="when-to-migrate"><a href="https://daily-devops.net/posts/dotnet-10-released/#when-to-migrate" title="When to Migrate">When to Migrate</a></h3>
 <p>If you&rsquo;re on .NET 6 (LTS support ended <strong>November 2024</strong>), you&rsquo;re already late. Move to .NET 10 directly.</p>
 <p>If you&rsquo;re on .NET 8 (LTS ending <strong>November 2026</strong>), you have time — but the sooner you migrate, the longer you benefit from performance improvements in production.</p>
-<p>If you&rsquo;re on .NET 9 (STS ending <strong>November 2026</strong>), migrate during your next sprints. Feel lucky, you might just find a hidden gem in the upgrade. The effort is minimal, and you gain three years of support instead of eighteen months.</p>
+<p>If you&rsquo;re on .NET 9 (STS ending <strong>November 2026</strong>), migrate during your next sprints. Feel lucky, you might just find a hidden gem in the upgrade. The effort is minimal, and you gain three years of support instead of two.</p>
 
 
 
@@ -5332,7 +5325,7 @@ I discovered this the hard way when a log processing API started choking under p
 </span></span><span class="line"><span class="cl">        
 </span></span><span class="line"><span class="cl">        <span class="k">if</span> <span class="p">(</span><span class="n">markerIndex</span> <span class="p">==</span> <span class="p">-</span><span class="m">1</span><span class="p">)</span> <span class="k">return</span> <span class="n">log</span><span class="p">;</span>
 </span></span><span class="line"><span class="cl">
-</span></span><span class="line"><span class="cl">        <span class="c1">// Redact the next 20 characters after sensitive markers</span>
+</span></span><span class="line"><span class="cl">        <span class="c1">// Redact everything after the first sensitive marker (the rest of the entry is dropped)</span>
 </span></span><span class="line"><span class="cl">        <span class="kt">var</span> <span class="n">result</span> <span class="p">=</span> <span class="k">new</span> <span class="n">StringBuilder</span><span class="p">(</span><span class="n">log</span><span class="p">.</span><span class="n">Length</span><span class="p">);</span>
 </span></span><span class="line"><span class="cl">        <span class="n">result</span><span class="p">.</span><span class="n">Append</span><span class="p">(</span><span class="n">span</span><span class="p">.</span><span class="n">Slice</span><span class="p">(</span><span class="m">0</span><span class="p">,</span> <span class="n">markerIndex</span> <span class="p">+</span> <span class="m">1</span><span class="p">));</span>
 </span></span><span class="line"><span class="cl">        <span class="n">result</span><span class="p">.</span><span class="n">Append</span><span class="p">(</span><span class="s">&#34;[REDACTED]&#34;</span><span class="p">);</span>
@@ -5348,7 +5341,7 @@ I discovered this the hard way when a log processing API started choking under p
 
 
 <h2 id="what-you-need-to-know"><a href="https://daily-devops.net/posts/searchvalues-saved-us-from-scaling-hell/#what-you-need-to-know" title="What You Need to Know">What You Need to Know</a></h2>
-<p>Microsoft&rsquo;s <a href="https://learn.microsoft.com/en-us/dotnet/fundamentals/code-analysis/quality-rules/ca1870" target="_blank" rel="noopener external noreferrer">CA1870 analyzer</a> throws warnings when it detects string searching that could use <a href="https://learn.microsoft.com/en-us/dotnet/api/system.buffers.searchvalues-1" target="_blank" rel="noopener external noreferrer"><code>SearchValues&lt;T&gt;</code></a>. The warning appears on code like <code>text.IndexOfAny(new[] { ',', ';', '|' })</code> and suggests converting to <code>SearchValues&lt;T&gt;</code>. The fix is straightforward: create a static readonly <code>SearchValues&lt;char&gt; Delimiters = SearchValues.Create([',', ';', '|'])</code> and use <code>text.AsSpan().IndexOfAny(Delimiters)</code>. The analyzer is helpful once you know when to act on it.</p>
+<p>Microsoft&rsquo;s <a href="https://learn.microsoft.com/en-us/dotnet/fundamentals/code-analysis/quality-rules/ca1870" target="_blank" rel="noopener external noreferrer">CA1870 analyzer</a> reports a suggestion by default when it detects string searching that could use <a href="https://learn.microsoft.com/en-us/dotnet/api/system.buffers.searchvalues-1" target="_blank" rel="noopener external noreferrer"><code>SearchValues&lt;T&gt;</code></a>. The suggestion appears on code like <code>text.IndexOfAny(new[] { ',', ';', '|' })</code> and suggests converting to <code>SearchValues&lt;T&gt;</code>. The fix is straightforward: create a static readonly <code>SearchValues&lt;char&gt; Delimiters = SearchValues.Create([',', ';', '|'])</code> and use <code>text.AsSpan().IndexOfAny(Delimiters)</code>. The analyzer is helpful once you know when to act on it.</p>
 <p>The most critical mistake is creating instances in loops or hot paths. <code>SearchValues&lt;T&gt;</code> is powerful but easy to misuse. The analysis work happens at creation time, which is expensive. The lookup cost is cheap. This means you need to store instances as static readonly fields. Pay the creation cost once at startup, then benefit from fast lookups across millions of operations. Creating <code>SearchValues&lt;T&gt;</code> repeatedly destroys the performance advantage you&rsquo;re trying to gain.</p>
 <p>Premature optimization is still evil, but there&rsquo;s a clear pattern where <code>SearchValues&lt;T&gt;</code> delivers real value. The sweet spot is searching for <strong>3+ different characters</strong> or values in code that executes <strong>hundreds to millions of times</strong>, specifically in hot paths, per-request logic, or tight loops. Variable-length input where you can&rsquo;t predict string size amplifies the benefits. Modern CPUs with SIMD support (most hardware from the last 5-7 years) show the biggest gains, often 5-10x faster. For searching 1-2 characters, just use <code>IndexOf</code> directly. It&rsquo;s simpler and performs similarly. Skip <code>SearchValues&lt;T&gt;</code> for code that runs once at startup, error handling paths that rarely execute, tiny fixed-length strings, or when you&rsquo;re already bottlenecked on I/O operations. The overhead isn&rsquo;t worth it for infrequent operations.</p>
 <p>The real test is production, not benchmarks. I&rsquo;ve seen 2x to 10x improvements depending on workload, but your results will vary based on several factors. Character set size matters, where larger sets (10+ characters) benefit more from vectorization than small sets (2-3 characters). String length amplifies the speedup since more characters are processed. Search frequency compounds the benefits over time. CPU architecture plays a role too, with modern SIMD-capable processors showing 5-10x gains while older CPUs show 2-3x improvements. Don&rsquo;t trust microbenchmarks that optimize for cache locality and predictable branching that production never has. Run load tests with production-like data. Measure wall-clock time and monitor allocations, not just throughput.</p>
@@ -5415,7 +5408,7 @@ I discovered this the hard way when a log processing API started choking under p
 <p>Clean Code&rsquo;s biggest flaw is its subjectivity. What one developer considers elegant, another sees as excessive. Without shared standards, teams drift toward inconsistency. Over time, that inconsistency turns into entropy.</p>
 <p>This is where the .NET ecosystem provides real strength — if teams use it.</p>
 <p>Microsoft&rsquo;s official <strong><a href="https://learn.microsoft.com/en-us/dotnet/csharp/fundamentals/coding-style/coding-conventions" target="_blank" rel="noopener external noreferrer">C# Coding Conventions</a></strong> offer consistent guidance that prevents personal interpretation from dominating code style. They cover essential ground: meaningful naming, predictable indentation, placement of braces, and clear method intent. They sound simple, but simplicity is precisely the point — clarity begins with habit.</p>
-<p>Beyond syntax, the <strong><a href="https://learn.microsoft.com/en-us/dotnet/standard/design-guidelines/" target="_blank" rel="noopener external noreferrer">Framework Design Guidelines</a></strong> by Krzysztof Cwalina and Brad Abrams extend these ideas into design maturity. They encourage minimal public exposure, predictable method naming, immutable data where feasible, and the separation of domain and infrastructure concerns. These aren&rsquo;t arbitrary conventions; they&rsquo;re principles proven through the evolution of .NET itself.</p>
+<p>Beyond syntax, the <strong><a href="https://learn.microsoft.com/en-us/dotnet/standard/design-guidelines/" target="_blank" rel="noopener external noreferrer">Framework Design Guidelines</a></strong> by Krzysztof Cwalina and Brad Abrams extend these ideas into design maturity. They encourage minimal public exposure, predictable method naming, immutable value types, and exceptions instead of error codes. These aren&rsquo;t arbitrary conventions; they&rsquo;re principles proven through the evolution of .NET itself.</p>
 <p>Complementary to that, tools such as <strong>.editorconfig</strong> and <strong>Roslyn Analyzers</strong> allow you to codify these rules directly into your build pipeline. They turn subjective ideals into enforceable practice — removing &ldquo;it looks cleaner&rdquo; from every review conversation.</p>
 <blockquote>
 <p><em>Real Clean Code doesn&rsquo;t rely on taste. It relies on consistency.</em></p>
@@ -5554,7 +5547,7 @@ I discovered this the hard way when a log processing API started choking under p
 <p><strong>Key Settings:</strong></p>
 <ul>
 <li><code>TreatWarningsAsErrors = true</code> → Fixes warnings immediately</li>
-<li><code>WarningLevel = 4</code> → Maximum compiler checks</li>
+<li><code>WarningLevel = 9999</code> → Maximum compiler checks, including all warning waves (<code>4</code> would turn them off)</li>
 <li><code>AnalysisLevel = latest</code> → Uses newest quality rules</li>
 </ul>
 <p><strong>Strategic Configuration:</strong></p>
@@ -5601,7 +5594,7 @@ I discovered this the hard way when a log processing API started choking under p
 </span></span><span class="line"><span class="cl"><span class="p">}</span>
 </span></span></code></pre></div><p><strong>Problems the analyzer would catch:</strong></p>
 <ul>
-<li>Missing cancellation support</li>
+<li>Missing cancellation support (Meziantou&rsquo;s MA0032, which you have to enable)</li>
 <li>No <code>ConfigureAwait(false)</code></li>
 <li>Culture-unaware string operation</li>
 </ul>
@@ -6006,7 +5999,7 @@ In this article, I’ll share my step-by-step approach for introducing nullabili
 <div class="highlight"><pre tabindex="0" class="chroma"><code class="language-xml" data-lang="xml"><span class="line"><span class="cl"><span class="nt">&lt;PropertyGroup&gt;</span>
 </span></span><span class="line"><span class="cl">    <span class="nt">&lt;Nullable&gt;</span>enable<span class="nt">&lt;/Nullable&gt;</span>
 </span></span><span class="line"><span class="cl"><span class="nt">&lt;/PropertyGroup&gt;</span>
-</span></span></code></pre></div><p>This setting will enable nullable reference types for every file in the project, enforcing null-safety checks everywhere. However, this can result in a lot of warnings right away—especially in a large legacy codebase. If you’re not ready to tackle all these warnings at once, you might want to consider a more cautious approach.</p>
+</span></span></code></pre></div><p>This setting will enable nullable reference types for every file in the project, enforcing null-safety checks everywhere. Projects targeting .NET Framework or .NET Standard 2.0 default to C# 7.3 and fail with error CS8630, so they also need <code>&lt;LangVersion&gt;8.0&lt;/LangVersion&gt;</code> or higher. However, this can result in a lot of warnings right away—especially in a large legacy codebase. If you’re not ready to tackle all these warnings at once, you might want to consider a more cautious approach.</p>
 
 
 
@@ -6016,7 +6009,7 @@ In this article, I’ll share my step-by-step approach for introducing nullabili
 <div class="highlight"><pre tabindex="0" class="chroma"><code class="language-xml" data-lang="xml"><span class="line"><span class="cl"><span class="nt">&lt;PropertyGroup&gt;</span>
 </span></span><span class="line"><span class="cl">    <span class="nt">&lt;Nullable&gt;</span>annotations<span class="nt">&lt;/Nullable&gt;</span>
 </span></span><span class="line"><span class="cl"><span class="nt">&lt;/PropertyGroup&gt;</span>
-</span></span></code></pre></div><p>This option only enables <strong>annotations</strong> (i.e., you can specify nullable or non-nullable reference types), but it won’t trigger warnings for potential null reference issues in your code. This way, you can begin adding annotations like <code>string?</code> and <code>int?</code> to clarify nullability without worrying about fixing warnings immediately. This is particularly useful for large legacy projects where refactoring everything at once isn&rsquo;t practical.</p>
+</span></span></code></pre></div><p>This option only enables <strong>annotations</strong> (i.e., you can specify nullable or non-nullable reference types), but it won’t trigger warnings for potential null reference issues in your code. This way, you can begin adding annotations like <code>string?</code> and <code>Customer?</code> to clarify nullability without worrying about fixing warnings immediately. This is particularly useful for large legacy projects where refactoring everything at once isn&rsquo;t practical.</p>
 <p>Once you feel confident with the annotations you’ve added, you can switch the property to <code>&lt;Nullable&gt;enable&lt;/Nullable&gt;</code> and start addressing the warnings generated by the compiler for potential nullability issues. But until then, you can work on adding nullability annotations at your own pace.</p>
 
 

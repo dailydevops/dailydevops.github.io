@@ -5,7 +5,7 @@
   <link href="https://daily-devops.net/tags/logging/feed.atom" rel="self" type="application/atom+xml"/>
   <link href="https://daily-devops.net/tags/logging/" rel="alternate" type="text/html"/>
   <id>https://daily-devops.net/tags/logging/feed.atom</id>
-  <updated>2026-12-29T21:05:35+01:00</updated>
+  <updated>2026-12-30T00:21:10+01:00</updated>
   <icon>https://daily-devops.net/images/logo_hu_efe31aa741c829b7.png</icon>
   <logo>https://daily-devops.net/images/logo_hu_efe31aa741c829b7.png</logo>
   <rights>© 2026 Daily DevOps &amp; .NET</rights>
@@ -14,7 +14,7 @@
     <link href="https://daily-devops.net/posts/ilogger-structured-logging-patterns-after-the-fail/" rel="alternate" type="text/html"/>
     <id>https://daily-devops.net/posts/ilogger-structured-logging-patterns-after-the-fail/</id>
     <published>2026-06-25T17:00:00+02:00</published>
-    <updated>2026-12-20T19:01:04+01:00</updated>
+    <updated>2026-12-30T00:21:10+01:00</updated>
     <summary>After ILogger lied to you, here are the six patterns I trust in production: source generators, scope config, end-to-end correlation, and the right sink.</summary>
     <author>
       <name>Martin Stühmer</name><email>martin@daily-devops.net</email>
@@ -130,8 +130,8 @@
 			</tr>
 			<tr>
 					<td>Application Insights (SDK)</td>
-					<td>On</td>
-					<td>Scope properties appear in <code>customDimensions</code>; no extra step for the ILogger bridge</td>
+					<td>On in 2.x, off in 3.x</td>
+					<td>2.x: no extra step; 3.x: set <code>IncludeScopes = true</code> on <code>OpenTelemetryLoggerOptions</code></td>
 			</tr>
 			<tr>
 					<td>OpenTelemetry (<code>AddOpenTelemetry</code>)</td>
@@ -157,7 +157,7 @@
 
 <h2 id="pattern-3-one-correlation-id-threaded-end-to-end"><a href="https://daily-devops.net/posts/ilogger-structured-logging-patterns-after-the-fail/#pattern-3-one-correlation-id-threaded-end-to-end" title="Pattern 3: One Correlation ID, Threaded End-to-End">Pattern 3: One Correlation ID, Threaded End-to-End</a></h2>
 <p>A correlation ID that lives in one service is not a correlation ID. It is a local label. The point is propagation across process boundaries.</p>
-<p>Before getting into the mechanism, the distinction between Tags and Baggage deserves a sentence: <code>Activity.SetTag</code> stores data locally on the current span. It does not cross service boundaries. <code>Activity.AddBaggage</code> stores data in the W3C <code>baggage</code> header, which <code>HttpClient</code> propagates automatically to downstream services in .NET 5 and later. If you are attaching a business correlation ID and expecting it to show up in downstream logs, it needs to be baggage, not a tag. This is exactly the kind of thing that looks right in development (both are visible locally) and fails silently in production (downstream services never receive the tag).</p>
+<p>Before getting into the mechanism, the distinction between Tags and Baggage deserves a sentence: <code>Activity.SetTag</code> stores data locally on the current span. It does not cross service boundaries. <code>Activity.AddBaggage</code> stores data that <code>HttpClient</code> propagates automatically to downstream services: in the W3C <code>baggage</code> header since .NET 10, in the older <code>Correlation-Context</code> header before that. If you are attaching a business correlation ID and expecting it to show up in downstream logs, it needs to be baggage, not a tag. This is exactly the kind of thing that looks right in development (both are visible locally) and fails silently in production (downstream services never receive the tag).</p>
 <p>Here is how to thread a business correlation ID end-to-end over HTTP:</p>
 <div class="highlight"><pre tabindex="0" class="chroma"><code class="language-csharp" data-lang="csharp"><span class="line"><span class="cl"><span class="c1">// Inbound HTTP middleware: read the business correlation ID from the request,</span>
 </span></span><span class="line"><span class="cl"><span class="c1">// attach it to the current Activity as baggage so it propagates outbound.</span>
@@ -179,7 +179,7 @@
 </span></span><span class="line"><span class="cl">        <span class="k">await</span> <span class="n">next</span><span class="p">();</span>
 </span></span><span class="line"><span class="cl">    <span class="p">}</span>
 </span></span><span class="line"><span class="cl"><span class="p">});</span>
-</span></span></code></pre></div><p>On the outbound side, <code>HttpClient</code> in .NET 5 and later propagates the W3C <code>traceparent</code> and <code>baggage</code> headers by default via <code>DistributedContextPropagator</code>. Downstream services receive both and can read the correlation ID from <code>Activity.Current?.GetBaggageItem(&quot;correlation.id&quot;)</code> without additional wiring. One caveat: if you add OpenTelemetry and configure a custom propagator that does not include <code>BaggagePropagator</code>, the baggage header is silently dropped. The default <code>CompositeTextMapPropagator</code> in the OTel .NET SDK includes both <code>TraceContextPropagator</code> and <code>BaggagePropagator</code>, so you get baggage propagation unless you replace it explicitly. If your downstream services are not receiving the correlation ID, check your propagator chain before blaming the middleware.</p>
+</span></span></code></pre></div><p>On the outbound side, <code>HttpClient</code> propagates <code>traceparent</code> and the baggage header (<code>baggage</code> since .NET 10, <code>Correlation-Context</code> before) by default via <code>DistributedContextPropagator</code>. Downstream services receive both and can read the correlation ID from <code>Activity.Current?.GetBaggageItem(&quot;correlation.id&quot;)</code> without additional wiring. One caveat: OpenTelemetry has its own <code>Baggage.Current</code>, which is separate from <code>Activity</code> baggage and travels through the OTel propagator (<code>BaggagePropagator</code> is part of the default). The OTel propagator does not control <code>Activity.AddBaggage</code> values. If your downstream services are not receiving the correlation ID, check whether <code>DistributedContextPropagator.Current</code> was replaced before blaming the middleware.</p>
 <p>For message-bus scenarios (Service Bus, RabbitMQ, Kafka), the principle is the same but the transport layer differs. Write the correlation ID into message application properties when sending. Read it and call <code>Activity.Current?.AddBaggage(...)</code> when receiving, before processing begins. Do not regenerate the ID at the receiving end.</p>
 <p>When this is wired correctly, your sink lets you trace a single logical operation across services using a single query. The trace already exists; you just need the field to be there.</p>
 <p>If you prefer not to wire this manually, <a href="https://www.nuget.org/packages/NetEvolve.Http.Correlation.AspNetCore" target="_blank" rel="noopener external noreferrer">NetEvolve.Http.Correlation.AspNetCore</a> handles the inbound/outbound header propagation and scope enrichment as a drop-in middleware, useful when you want the behavior without owning the implementation.</p>
@@ -255,7 +255,7 @@
 			<tr>
 					<td>Azure Application Insights</td>
 					<td>Yes, in <code>customDimensions</code></td>
-					<td>ApplicationInsights SDK or <code>Microsoft.Extensions.Logging.ApplicationInsights</code>; ILogger bridge enabled</td>
+					<td>ApplicationInsights SDK 3.x (<code>Microsoft.Extensions.Logging.ApplicationInsights</code> only with SDK 2.x)</td>
 					<td><code>traces | where customDimensions.OrderId == &quot;ord-123&quot;</code></td>
 			</tr>
 			<tr>
@@ -267,7 +267,7 @@
 			<tr>
 					<td>Elasticsearch / OpenSearch</td>
 					<td>Yes, mapped fields</td>
-					<td>NEST or <code>Serilog.Sinks.Elasticsearch</code>; correct index mapping; template for new indices</td>
+					<td><code>Elastic.Serilog.Sinks</code> (Elasticsearch) or <code>Serilog.Sinks.OpenSearch</code>; correct index mapping; template for new indices</td>
 					<td>Field query on <code>OrderId.keyword</code></td>
 			</tr>
 			<tr>
@@ -298,7 +298,7 @@
 </span></span></code></pre></div><p><strong>Greenfield services should use this path.</strong> You get unified tracing and logging correlation automatically. <code>TraceId</code> and <code>SpanId</code> appear in every log entry because the OTel SDK populates them from the active span. Your logs and traces are correlated without additional <code>ActivityTrackingOptions</code> configuration.</p>
 <p>I did not always reach for OTel Logs by default. For several years my answer to &ldquo;how should we set up logging?&rdquo; started with Serilog. The ecosystem was mature, the sink selection was broad, the enricher model worked well with <code>ILogger</code>. The moment I reconsidered was not a single incident; it was the third time I had to explain to a team why their Serilog <code>MinimumLevel</code> configuration and their <code>appsettings.json</code> <code>Logging:LogLevel</code> section were fighting each other, and why traces and logs were living in separate, unlinked systems. Once I started building with OTel traces enabled from day one, the correlation just worked. Logs and traces shared the same <code>TraceId</code> without any extra wiring. That changed the default for new services.</p>
 <p>For <strong>existing services with a Serilog investment</strong>, the calculus is different. Replacing Serilog with the OTel logs bridge is not free. The better path is usually to add an OTLP (OpenTelemetry Protocol) sink to your existing Serilog pipeline (<code>Serilog.Sinks.OpenTelemetry</code>) and export to a collector that fans out to whatever backends you need. That gives you the decoupling benefit without the migration cost.</p>
-<p>The place where OTel Logs is not yet worth the overhead is if your sole destination is Application Insights. The Azure Monitor OTel exporter works, but the native Application Insights SDK still has more telemetry features and tighter Azure integration. Keep an eye on the Azure Monitor distro for .NET; the gap is narrowing.</p>
+<p>If your sole destination is Application Insights, you end up on OTel either way: the Application Insights SDK has been built on OpenTelemetry and the Azure Monitor exporter since version 3.0. Microsoft recommends its OpenTelemetry distro for new applications and the 3.x SDK as the upgrade path for existing 2.x code.</p>
 
 
 
@@ -315,7 +315,7 @@
     <link href="https://daily-devops.net/posts/your-ilogger-is-lying-to-you/" rel="alternate" type="text/html"/>
     <id>https://daily-devops.net/posts/your-ilogger-is-lying-to-you/</id>
     <published>2026-05-21T17:00:00+02:00</published>
-    <updated>2026-06-25T17:08:51+02:00</updated>
+    <updated>2026-12-30T00:21:10+01:00</updated>
     <summary>Half a day lost to BeginScope silently doing nothing in production. ILogger compiles, runs, produces no errors, and fails quietly in six distinct ways.</summary>
     <author>
       <name>Martin Stühmer</name><email>martin@daily-devops.net</email>
@@ -345,7 +345,7 @@
 
 
 <h3 id="why-message-templates-beat-interpolation"><a href="https://daily-devops.net/posts/your-ilogger-is-lying-to-you/#why-message-templates-beat-interpolation" title="Why Message Templates Beat Interpolation">Why Message Templates Beat Interpolation</a></h3>
-<p>The fix is message templates, not because they are more readable, but because the parameters are not evaluated until after the level check:</p>
+<p>The fix is message templates, not because they are more readable, but because the string is only formatted after the level check. The arguments themselves are still evaluated and boxed on every call, so keep them cheap or guard the call with <code>IsEnabled</code>:</p>
 <div class="highlight"><pre tabindex="0" class="chroma"><code class="language-csharp" data-lang="csharp"><span class="line"><span class="cl"><span class="n">_logger</span><span class="p">.</span><span class="n">LogDebug</span><span class="p">(</span><span class="s">&#34;Processing order {OrderId} with {ItemCount} items totaling {Total}&#34;</span><span class="p">,</span> 
 </span></span><span class="line"><span class="cl">    <span class="n">order</span><span class="p">.</span><span class="n">Id</span><span class="p">,</span> <span class="n">order</span><span class="p">.</span><span class="n">Items</span><span class="p">.</span><span class="n">Count</span><span class="p">,</span> <span class="n">order</span><span class="p">.</span><span class="n">Total</span><span class="p">);</span>
 </span></span></code></pre></div><p>The structured fields are also preserved as separate properties rather than baked into a string, which matters for Lie 4.</p>
@@ -383,7 +383,7 @@
 </span></span><span class="line"><span class="cl">    <span class="p">}</span>
 </span></span><span class="line"><span class="cl">  <span class="p">}</span>
 </span></span><span class="line"><span class="cl"><span class="p">}</span>
-</span></span></code></pre></div><p>And that is just the console. Every production sink (Application Insights, Seq, Elasticsearch) has its own scope configuration, its own opt-in. If your sink&rsquo;s provider does not implement <code>IExternalScopeConsumer</code>, the <code>SetScopeProvider</code> call never happens, and every <code>BeginScope</code> you call is a no-op at the provider level.</p>
+</span></span></code></pre></div><p>And that is just the console. Every production sink (Application Insights, Seq, Elasticsearch) has its own scope behavior: some capture scopes by default, others need an opt-in, and it can change between major versions. If your sink&rsquo;s provider does not implement <code>ISupportExternalScope</code>, the <code>SetScopeProvider</code> call never happens, and every <code>BeginScope</code> you call is a no-op at the provider level.</p>
 <p>I found this out by looking at the sink source code after half a day of adding increasingly desperate debug logging. The fix was one line in the sink configuration. The knowledge that I needed to add that line existed nowhere near the <code>BeginScope</code> documentation.</p>
 <p>Before you depend on scope data for incident correlation: query your actual production logs for a scope property. Verify it is there as a separate field, not missing entirely.</p>
 
@@ -455,8 +455,8 @@
 
 
 <h3 id="when-aggregateexception-hides-the-real-failure"><a href="https://daily-devops.net/posts/your-ilogger-is-lying-to-you/#when-aggregateexception-hides-the-real-failure" title="When AggregateException Hides The Real Failure">When AggregateException Hides The Real Failure</a></h3>
-<p>The problem is <code>AggregateException</code> and friends. <code>AggregateException: One or more errors occurred.</code> is the most useless log entry in the .NET ecosystem. It tells you exactly nothing about what actually failed. The real exception is in <code>InnerException</code>, one or more levels deep.</p>
-<p>Application Insights handles this well, serializing the full exception chain into separate telemetry entries. A plain JSON file sink with default settings often gives you just the outer exception type and message. You stare at <code>AggregateException</code> and go spelunking through stack traces.</p>
+<p>The problem is <code>AggregateException</code> and friends. <code>AggregateException: One or more errors occurred.</code> is the most useless log entry in the .NET ecosystem. Modern .NET at least appends the inner messages in parentheses, but the type and stack trace of what actually failed are still missing. The real exception is in <code>InnerException</code>, one or more levels deep.</p>
+<p>Application Insights handles this well, serializing the full exception chain into the <code>details</code> of the exception entry. A plain JSON file sink with default settings often gives you just the outer exception type and message. You stare at <code>AggregateException</code> and go spelunking through stack traces.</p>
 <p>If you cannot configure your sink&rsquo;s exception serialization depth, make the root cause explicit:</p>
 <div class="highlight"><pre tabindex="0" class="chroma"><code class="language-csharp" data-lang="csharp"><span class="line"><span class="cl"><span class="k">catch</span> <span class="p">(</span><span class="n">Exception</span> <span class="n">ex</span><span class="p">)</span>
 </span></span><span class="line"><span class="cl"><span class="p">{</span>
@@ -505,7 +505,7 @@
 <li>Write at least one integration test that queries actual log output and verifies structured properties appear as separate fields, not embedded in message strings.</li>
 <li>Verify exception serialization depth for your sink with a deliberately thrown <code>AggregateException</code>. Look at what you get.</li>
 </ol>
-<p>The only way to know what your logs actually contain is to look at them in production, under real conditions. Development logging lies to you in the opposite direction — it shows you scopes, structured properties, and correct timestamps because the console provider actually works.</p>
+<p>The only way to know what your logs actually contain is to look at them in production, under real conditions. Development logging lies to you in the opposite direction — once you have enabled scopes and a structured formatter there, the console shows you everything, which says nothing about your production sink.</p>
 <p>Production is where the assumptions fail. Look there.</p>
 <blockquote>
 <p><code>ILogger</code> is a façade over a pipeline you did not configure. The pipeline does not care that you trusted the façade.</p>
