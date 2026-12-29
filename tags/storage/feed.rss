@@ -10,7 +10,7 @@
     <description>Recent content in Cloud Storage Solutions &amp; Data Persistence Strategies on Daily DevOps &amp; .NET</description>
     <language>en</language>
     <copyright>© 2026 Daily DevOps &amp; .NET</copyright>
-    <lastBuildDate>Tue, 29 Dec 2026 19:31:55 +0000</lastBuildDate>
+    <lastBuildDate>Tue, 29 Dec 2026 20:08:00 +0000</lastBuildDate>
     <image>
       <url>https://daily-devops.net/images/logo_hu_4860a83d35cb068.png</url>
       <title>Cloud Storage Solutions &amp; Data Persistence Strategies on Daily DevOps &amp; .NET</title>
@@ -164,7 +164,7 @@ When regulators investigate, they don’t want your policy documents. They want 
 <li><strong>Guaranteed deletion</strong>: After 90 days (or 7 years for customer data), blobs are <strong>automatically deleted</strong></li>
 <li><strong>Grace period with soft delete</strong>: Accidental deletions recoverable for 30 days</li>
 <li><strong>No manual intervention</strong>: The policy executes continuously without human involvement</li>
-<li><strong>Audit trail</strong>: Azure Activity Log records all lifecycle actions</li>
+<li><strong>Audit trail</strong>: Storage resource logs (<code>StorageBlobLogs</code>, via a diagnostic setting) record lifecycle deletions; Azure Activity Log covers only control-plane operations</li>
 </ol>
 <p>Deploy this once. It enforces retention <strong>forever</strong>.</p>
 
@@ -190,14 +190,14 @@ When regulators investigate, they don’t want your policy documents. They want 
 </span></span><span class="line"><span class="cl"><span class="na">    [JsonProperty(&#34;userId&#34;)]</span> <span class="kd">public</span> <span class="kt">string</span> <span class="n">UserId</span> <span class="p">{</span> <span class="k">get</span><span class="p">;</span> <span class="k">set</span><span class="p">;</span> <span class="p">}</span>
 </span></span><span class="line"><span class="cl">
 </span></span><span class="line"><span class="cl">    <span class="c1">// -1 = never expire, null = use container default, &gt;0 = custom seconds</span>
-</span></span><span class="line"><span class="cl"><span class="na">    [JsonProperty(&#34;ttl&#34;)]</span>
+</span></span><span class="line"><span class="cl"><span class="na">    [JsonProperty(&#34;ttl&#34;, NullValueHandling = NullValueHandling.Ignore)]</span>
 </span></span><span class="line"><span class="cl">    <span class="kd">public</span> <span class="kt">int?</span> <span class="n">TimeToLive</span> <span class="p">{</span> <span class="k">get</span><span class="p">;</span> <span class="k">set</span><span class="p">;</span> <span class="p">}</span>
 </span></span><span class="line"><span class="cl"><span class="p">}</span>
 </span></span></code></pre></div><p>For advanced TTL patterns, see <a href="https://learn.microsoft.com/en-us/azure/cosmos-db/nosql/how-to-time-to-live" target="_blank" rel="noopener external noreferrer">Cosmos DB TTL documentation</a>.</p>
 <p><strong>TTL advantages:</strong></p>
 <ul>
-<li><strong>Zero-cost deletion</strong>: No compute charges for TTL-based expiry</li>
-<li><strong>Eventual consistency</strong>: Documents deleted within seconds of TTL expiration</li>
+<li><strong>Low-cost deletion</strong>: Provisioned throughput uses leftover RUs for TTL-based expiry; serverless accounts are charged for the deletes</li>
+<li><strong>Eventual consistency</strong>: Expired documents disappear from query results immediately; physical deletion runs in the background and can be delayed when no RUs are left</li>
 <li><strong>Per-item flexibility</strong>: Override container defaults for specific documents</li>
 <li><strong>No index fragmentation</strong>: Deletion happens efficiently in background</li>
 </ul>
@@ -220,12 +220,10 @@ When regulators investigate, they don’t want your policy documents. They want 
 </span></span><span class="line"><span class="cl">            <span class="s">&#34;DELETE FROM ApplicationLogs WHERE CreatedAt &lt; DATEADD(DAY, -90, GETUTCDATE())&#34;</span>
 </span></span><span class="line"><span class="cl">        <span class="p">);</span>
 </span></span><span class="line"><span class="cl">
-</span></span><span class="line"><span class="cl">        <span class="c1">// Soft-delete customer records older than 7 years</span>
-</span></span><span class="line"><span class="cl">        <span class="kt">var</span> <span class="n">deletedCustomers</span> <span class="p">=</span> <span class="k">await</span> <span class="n">ExecuteDeleteAsync</span><span class="p">(</span><span class="s">@&#34;
-</span></span></span><span class="line"><span class="cl"><span class="s">            UPDATE CustomerRecords
-</span></span></span><span class="line"><span class="cl"><span class="s">            SET IsDeleted = 1, DeletedAt = GETUTCDATE()
-</span></span></span><span class="line"><span class="cl"><span class="s">            WHERE AccountClosedAt &lt; DATEADD(YEAR, -7, GETUTCDATE()) AND IsDeleted = 0
-</span></span></span><span class="line"><span class="cl"><span class="s">        &#34;</span><span class="p">);</span>
+</span></span><span class="line"><span class="cl">        <span class="c1">// Permanently delete customer records older than 7 years</span>
+</span></span><span class="line"><span class="cl">        <span class="kt">var</span> <span class="n">deletedCustomers</span> <span class="p">=</span> <span class="k">await</span> <span class="n">ExecuteDeleteAsync</span><span class="p">(</span>
+</span></span><span class="line"><span class="cl">            <span class="s">&#34;DELETE FROM CustomerRecords WHERE AccountClosedAt &lt; DATEADD(YEAR, -7, GETUTCDATE())&#34;</span>
+</span></span><span class="line"><span class="cl">        <span class="p">);</span>
 </span></span><span class="line"><span class="cl">
 </span></span><span class="line"><span class="cl">        <span class="n">_logger</span><span class="p">.</span><span class="n">LogInformation</span><span class="p">(</span>
 </span></span><span class="line"><span class="cl">            <span class="s">&#34;Retention cleanup: {Logs} logs, {Customers} customer records&#34;</span><span class="p">,</span>
@@ -237,7 +235,7 @@ When regulators investigate, they don’t want your policy documents. They want 
 </span></span><span class="line"><span class="cl">    <span class="p">{</span>
 </span></span><span class="line"><span class="cl">        <span class="k">await</span> <span class="k">using</span> <span class="nn">var</span> <span class="n">conn</span> <span class="p">=</span> <span class="k">new</span> <span class="n">SqlConnection</span><span class="p">(</span><span class="n">_connectionString</span><span class="p">);</span>
 </span></span><span class="line"><span class="cl">        <span class="k">await</span> <span class="n">conn</span><span class="p">.</span><span class="n">OpenAsync</span><span class="p">();</span>
-</span></span><span class="line"><span class="cl">        <span class="k">await</span> <span class="k">using</span> <span class="nn">var</span> <span class="n">cmd</span> <span class="p">=</span> <span class="k">new</span> <span class="n">SqlCommand</span><span class="p">(</span><span class="n">sql</span> <span class="p">+</span> <span class="s">&#34;; SELECT @@ROWCOUNT&#34;</span><span class="p">,</span> <span class="n">conn</span><span class="p">);</span>
+</span></span><span class="line"><span class="cl">        <span class="k">await</span> <span class="k">using</span> <span class="nn">var</span> <span class="n">cmd</span> <span class="p">=</span> <span class="k">new</span> <span class="n">SqlCommand</span><span class="p">(</span><span class="n">sql</span> <span class="p">+</span> <span class="s">&#34;; SELECT @@ROWCOUNT&#34;</span><span class="p">,</span> <span class="n">conn</span><span class="p">)</span> <span class="p">{</span> <span class="n">CommandTimeout</span> <span class="p">=</span> <span class="m">600</span> <span class="p">};</span>
 </span></span><span class="line"><span class="cl">        <span class="k">return</span> <span class="p">(</span><span class="kt">int</span><span class="p">)</span><span class="k">await</span> <span class="n">cmd</span><span class="p">.</span><span class="n">ExecuteScalarAsync</span><span class="p">();</span>
 </span></span><span class="line"><span class="cl">    <span class="p">}</span>
 </span></span><span class="line"><span class="cl"><span class="p">}</span>
@@ -310,33 +308,27 @@ When regulators investigate, they don’t want your policy documents. They want 
 
 <h2 id="backup-retention-the-often-forgotten-compliance-killer"><a href="https://daily-devops.net/posts/data-retention-azure-storage-lifecycle/#backup-retention-the-often-forgotten-compliance-killer" title="Backup Retention: The Often-Forgotten Compliance Killer">Backup Retention: The Often-Forgotten Compliance Killer</a></h2>
 <p>Perfect primary data deletion is worthless if backups retain data indefinitely.</p>
-<div class="highlight"><pre tabindex="0" class="chroma"><code class="language-bicep" data-lang="bicep"><span class="line"><span class="cl"><span class="kd">resource</span><span class="w"> </span><span class="nv">backupPolicy</span><span class="w"> </span><span class="s">&#39;Microsoft.RecoveryServices/vaults/backupPolicies@2023-08-01&#39;</span><span class="w"> </span><span class="p">=</span><span class="w"> </span><span class="p">{</span><span class="w">
-</span></span></span><span class="line"><span class="cl"><span class="w">  </span><span class="nv">name</span><span class="p">:</span><span class="w"> </span><span class="s">&#39;sql-retention-policy&#39;</span><span class="w">
-</span></span></span><span class="line"><span class="cl"><span class="w">  </span><span class="nv">parent</span><span class="p">:</span><span class="w"> </span><span class="nv">recoveryServicesVault</span><span class="w">
+<div class="highlight"><pre tabindex="0" class="chroma"><code class="language-bicep" data-lang="bicep"><span class="line"><span class="cl"><span class="kd">resource</span><span class="w"> </span><span class="nv">shortTermRetention</span><span class="w"> </span><span class="s">&#39;Microsoft.Sql/servers/databases/backupShortTermRetentionPolicies@2023-05-01-preview&#39;</span><span class="w"> </span><span class="p">=</span><span class="w"> </span><span class="p">{</span><span class="w">
+</span></span></span><span class="line"><span class="cl"><span class="w">  </span><span class="nv">parent</span><span class="p">:</span><span class="w"> </span><span class="nv">sqlDatabase</span><span class="w">
+</span></span></span><span class="line"><span class="cl"><span class="w">  </span><span class="nv">name</span><span class="p">:</span><span class="w"> </span><span class="s">&#39;default&#39;</span><span class="w">
 </span></span></span><span class="line"><span class="cl"><span class="w">  </span><span class="nv">properties</span><span class="p">:</span><span class="w"> </span><span class="p">{</span><span class="w">
-</span></span></span><span class="line"><span class="cl"><span class="w">    </span><span class="nv">backupManagementType</span><span class="p">:</span><span class="w"> </span><span class="s">&#39;AzureSql&#39;</span><span class="w">
-</span></span></span><span class="line"><span class="cl"><span class="w">    </span><span class="nv">retentionPolicy</span><span class="p">:</span><span class="w"> </span><span class="p">{</span><span class="w">
-</span></span></span><span class="line"><span class="cl"><span class="w">      </span><span class="nv">retentionPolicyType</span><span class="p">:</span><span class="w"> </span><span class="s">&#39;LongTermRetentionPolicy&#39;</span><span class="w">
-</span></span></span><span class="line"><span class="cl"><span class="w">      </span><span class="nv">dailySchedule</span><span class="p">:</span><span class="w"> </span><span class="p">{</span><span class="w">
-</span></span></span><span class="line"><span class="cl"><span class="w">        </span><span class="nv">retentionDuration</span><span class="p">:</span><span class="w"> </span><span class="p">{</span><span class="w"> </span><span class="nv">count</span><span class="p">:</span><span class="w"> </span><span class="nv">90</span><span class="p">,</span><span class="w"> </span><span class="nv">durationType</span><span class="p">:</span><span class="w"> </span><span class="s">&#39;Days&#39;</span><span class="w"> </span><span class="p">}</span><span class="w">
-</span></span></span><span class="line"><span class="cl"><span class="w">      </span><span class="p">}</span><span class="w">
-</span></span></span><span class="line"><span class="cl"><span class="w">      </span><span class="nv">weeklySchedule</span><span class="p">:</span><span class="w"> </span><span class="p">{</span><span class="w">
-</span></span></span><span class="line"><span class="cl"><span class="w">        </span><span class="nv">daysOfTheWeek</span><span class="p">:</span><span class="w"> </span><span class="p">[</span><span class="s">&#39;Sunday&#39;</span><span class="p">]</span><span class="w">
-</span></span></span><span class="line"><span class="cl"><span class="w">        </span><span class="nv">retentionDuration</span><span class="p">:</span><span class="w"> </span><span class="p">{</span><span class="w"> </span><span class="nv">count</span><span class="p">:</span><span class="w"> </span><span class="nv">12</span><span class="p">,</span><span class="w"> </span><span class="nv">durationType</span><span class="p">:</span><span class="w"> </span><span class="s">&#39;Weeks&#39;</span><span class="w"> </span><span class="p">}</span><span class="w">
-</span></span></span><span class="line"><span class="cl"><span class="w">      </span><span class="p">}</span><span class="w">
-</span></span></span><span class="line"><span class="cl"><span class="w">      </span><span class="nv">monthlySchedule</span><span class="p">:</span><span class="w"> </span><span class="p">{</span><span class="w">
-</span></span></span><span class="line"><span class="cl"><span class="w">        </span><span class="nv">retentionDuration</span><span class="p">:</span><span class="w"> </span><span class="p">{</span><span class="w"> </span><span class="nv">count</span><span class="p">:</span><span class="w"> </span><span class="nv">12</span><span class="p">,</span><span class="w"> </span><span class="nv">durationType</span><span class="p">:</span><span class="w"> </span><span class="s">&#39;Months&#39;</span><span class="w"> </span><span class="p">}</span><span class="w">
-</span></span></span><span class="line"><span class="cl"><span class="w">      </span><span class="p">}</span><span class="w">
-</span></span></span><span class="line"><span class="cl"><span class="w">      </span><span class="c1">// NO yearlySchedule - backups must not outlive data retention</span><span class="w">
-</span></span></span><span class="line"><span class="cl"><span class="w">    </span><span class="p">}</span><span class="w">
+</span></span></span><span class="line"><span class="cl"><span class="w">    </span><span class="nv">retentionDays</span><span class="p">:</span><span class="w"> </span><span class="nv">35</span><span class="w">
+</span></span></span><span class="line"><span class="cl"><span class="w">  </span><span class="p">}</span><span class="w">
+</span></span></span><span class="line"><span class="cl"><span class="p">}</span><span class="w">
+</span></span></span><span class="line"><span class="cl"><span class="w">
+</span></span></span><span class="line"><span class="cl"><span class="kd">resource</span><span class="w"> </span><span class="nv">longTermRetention</span><span class="w"> </span><span class="s">&#39;Microsoft.Sql/servers/databases/backupLongTermRetentionPolicies@2023-05-01-preview&#39;</span><span class="w"> </span><span class="p">=</span><span class="w"> </span><span class="p">{</span><span class="w">
+</span></span></span><span class="line"><span class="cl"><span class="w">  </span><span class="nv">parent</span><span class="p">:</span><span class="w"> </span><span class="nv">sqlDatabase</span><span class="w">
+</span></span></span><span class="line"><span class="cl"><span class="w">  </span><span class="nv">name</span><span class="p">:</span><span class="w"> </span><span class="s">&#39;default&#39;</span><span class="w">
+</span></span></span><span class="line"><span class="cl"><span class="w">  </span><span class="nv">properties</span><span class="p">:</span><span class="w"> </span><span class="p">{</span><span class="w">
+</span></span></span><span class="line"><span class="cl"><span class="w">    </span><span class="nv">weeklyRetention</span><span class="p">:</span><span class="w"> </span><span class="s">&#39;P12W&#39;</span><span class="w">
+</span></span></span><span class="line"><span class="cl"><span class="w">    </span><span class="c1">// NO monthly or yearly retention - backups must not outlive data retention</span><span class="w">
 </span></span></span><span class="line"><span class="cl"><span class="w">  </span><span class="p">}</span><span class="w">
 </span></span></span><span class="line"><span class="cl"><span class="p">}</span><span class="w">
 </span></span></span></code></pre></div><p><strong>Backup retention alignment:</strong></p>
 <ul>
-<li>Daily backups: 90 days (matches application log retention)</li>
-<li>Weekly backups: 12 weeks</li>
-<li>Monthly backups: 12 months</li>
-<li><strong>No yearly backups</strong>: Prevents data from living forever in backup archives</li>
+<li>Point-in-time restore: 35 days (the maximum)</li>
+<li>Weekly backups: 12 weeks (within the 90-day application log retention)</li>
+<li><strong>No monthly or yearly backups</strong>: Prevents data from living forever in backup archives</li>
 <li><strong>Backup retention ≤ primary data retention</strong>: Ensures GDPR erasure requests are truly honored</li>
 </ul>
 
@@ -462,7 +454,7 @@ When regulators investigate, they don’t want your policy documents. They want 
 <ol>
 <li><strong>Manual retention processes fail by default</strong> — teams are too busy to remember</li>
 <li><strong>Azure Storage lifecycle policies</strong> enforce blob retention without manual intervention</li>
-<li><strong>Cosmos DB TTL</strong> provides zero-cost, automatic document expiration</li>
+<li><strong>Cosmos DB TTL</strong> provides low-cost, automatic document expiration</li>
 <li><strong>Azure Functions</strong> implement scheduled retention for relational databases</li>
 <li><strong>Health checks</strong> detect retention policy violations before audits do</li>
 <li><strong>Backup retention must align</strong> with primary data retention periods</li>

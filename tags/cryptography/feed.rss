@@ -10,7 +10,7 @@
     <description>Recent content in Cryptography in .NET: Patterns &amp; Pitfalls on Daily DevOps &amp; .NET</description>
     <language>en</language>
     <copyright>© 2026 Daily DevOps &amp; .NET</copyright>
-    <lastBuildDate>Tue, 29 Dec 2026 19:31:55 +0000</lastBuildDate>
+    <lastBuildDate>Tue, 29 Dec 2026 20:08:00 +0000</lastBuildDate>
     <image>
       <url>https://daily-devops.net/images/logo_hu_4860a83d35cb068.png</url>
       <title>Cryptography in .NET: Patterns &amp; Pitfalls on Daily DevOps &amp; .NET</title>
@@ -93,7 +93,7 @@
 <p><strong>No key rotation mechanism</strong> — The system has no provision for updating encryption keys without re-encrypting the entire database. ISO 27001 mandates key lifecycle management, including rotation schedules.</p>
 </li>
 <li>
-<p><strong>Plain text storage assumption</strong> — The underlying belief—<em>the database is secure, so encryption is optional</em>—contradicts defense-in-depth principles. ISO 27001:2022 Control A.8.24 requires cryptographic controls specifically to protect data at rest.</p>
+<p><strong>Plain text storage assumption</strong> — The underlying belief—<em>the database is secure, so encryption is optional</em>—contradicts defense-in-depth principles. ISO 27001:2022 Control A.8.24 requires rules for the effective use of cryptography, including key management, which covers data at rest.</p>
 </li>
 </ol>
 <p>Audit failures from this pattern include <strong>GDPR violations</strong> (personal data inadequately protected), <strong>PCI-DSS non-compliance</strong> (cardholder data exposure), and <strong>ISO 27001 control deficiencies</strong>. The financial consequences range from regulatory fines to breach notification costs when the inevitable compromise occurs.</p>
@@ -102,7 +102,7 @@
 
 
 <h2 id="the-correct-implementation-net-data-protection-api"><a href="https://daily-devops.net/posts/cryptography-dotnet-data-protection/#the-correct-implementation-net-data-protection-api" title="The Correct Implementation: .NET Data Protection API">The Correct Implementation: .NET Data Protection API</a></h2>
-<p>The <a href="https://learn.microsoft.com/aspnet/core/security/data-protection/introduction" target="_blank" rel="noopener external noreferrer">.NET Data Protection API</a> provides a purpose-built framework for protecting data at rest with proper key management, algorithm selection, and integration with Azure Key Vault. Unlike the homegrown approach, it abstracts cryptographic complexity while enforcing security best practices.</p>
+<p>The <a href="https://learn.microsoft.com/aspnet/core/security/data-protection/introduction" target="_blank" rel="noopener external noreferrer">.NET Data Protection API</a> provides a framework for protecting application data with proper key management, algorithm selection, and integration with Azure Key Vault. Microsoft designed it mainly for short-lived payloads such as cookies; for long-term storage like the example below, losing or revoking a key in the key ring makes the data unreadable. Unlike the homegrown approach, it abstracts cryptographic complexity while enforcing security best practices.</p>
 
 
 
@@ -119,7 +119,8 @@
 </span></span><span class="line"><span class="cl">        <span class="n">builder</span><span class="p">.</span><span class="n">Services</span><span class="p">.</span><span class="n">AddDataProtection</span><span class="p">()</span>
 </span></span><span class="line"><span class="cl">            <span class="p">.</span><span class="n">SetApplicationName</span><span class="p">(</span><span class="s">&#34;customer-management-api&#34;</span><span class="p">)</span>
 </span></span><span class="line"><span class="cl">            <span class="p">.</span><span class="n">PersistKeysToAzureBlobStorage</span><span class="p">(</span>
-</span></span><span class="line"><span class="cl">                <span class="k">new</span> <span class="n">Uri</span><span class="p">(</span><span class="s">&#34;https://yourstorageaccount.blob.core.windows.net/dataprotection-keys/keys.xml&#34;</span><span class="p">))</span>
+</span></span><span class="line"><span class="cl">                <span class="k">new</span> <span class="n">Uri</span><span class="p">(</span><span class="s">&#34;https://yourstorageaccount.blob.core.windows.net/dataprotection-keys/keys.xml&#34;</span><span class="p">),</span>
+</span></span><span class="line"><span class="cl">                <span class="k">new</span> <span class="n">DefaultAzureCredential</span><span class="p">())</span>
 </span></span><span class="line"><span class="cl">            <span class="p">.</span><span class="n">ProtectKeysWithAzureKeyVault</span><span class="p">(</span>
 </span></span><span class="line"><span class="cl">                <span class="k">new</span> <span class="n">Uri</span><span class="p">(</span><span class="s">&#34;https://yourkeyvault.vault.azure.net/keys/dataprotection&#34;</span><span class="p">),</span>
 </span></span><span class="line"><span class="cl">                <span class="k">new</span> <span class="n">DefaultAzureCredential</span><span class="p">())</span>
@@ -165,8 +166,9 @@
 </span></span><span class="line"><span class="cl">        <span class="p">}</span>
 </span></span><span class="line"><span class="cl">        <span class="k">catch</span> <span class="p">(</span><span class="n">CryptographicException</span><span class="p">)</span>
 </span></span><span class="line"><span class="cl">        <span class="p">{</span>
-</span></span><span class="line"><span class="cl">            <span class="c1">// Key rotation or corruption—handle gracefully</span>
-</span></span><span class="line"><span class="cl">            <span class="k">return</span> <span class="s">&#34;[Decryption Failed]&#34;</span><span class="p">;</span>
+</span></span><span class="line"><span class="cl">            <span class="c1">// Revoked or missing key, or corrupted data: never return a placeholder,</span>
+</span></span><span class="line"><span class="cl">            <span class="c1">// SaveAsync would encrypt it and overwrite the original value</span>
+</span></span><span class="line"><span class="cl">            <span class="k">throw</span><span class="p">;</span>
 </span></span><span class="line"><span class="cl">        <span class="p">}</span>
 </span></span><span class="line"><span class="cl">    <span class="p">}</span>
 </span></span><span class="line"><span class="cl"><span class="p">}</span>
@@ -188,7 +190,7 @@
 </span></span><span class="line"><span class="cl">        <span class="k">if</span> <span class="p">(!</span><span class="kt">string</span><span class="p">.</span><span class="n">IsNullOrEmpty</span><span class="p">(</span><span class="n">CreditCardNumber</span><span class="p">))</span>
 </span></span><span class="line"><span class="cl">        <span class="p">{</span>
 </span></span><span class="line"><span class="cl">            <span class="n">EncryptedCreditCardNumber</span> <span class="p">=</span> <span class="n">protector</span><span class="p">.</span><span class="n">Protect</span><span class="p">(</span><span class="n">CreditCardNumber</span><span class="p">);</span>
-</span></span><span class="line"><span class="cl">            <span class="n">CreditCardNumber</span> <span class="p">=</span> <span class="kc">null</span><span class="p">;</span> <span class="c1">// Clear from memory</span>
+</span></span><span class="line"><span class="cl">            <span class="n">CreditCardNumber</span> <span class="p">=</span> <span class="kc">null</span><span class="p">;</span> <span class="c1">// Drops the reference only; the string stays in memory until collected</span>
 </span></span><span class="line"><span class="cl">        <span class="p">}</span>
 </span></span><span class="line"><span class="cl">    <span class="p">}</span>
 </span></span><span class="line"><span class="cl">    
@@ -249,7 +251,7 @@
 </span></span><span class="line"><span class="cl">            <span class="p">.</span><span class="n">BuildServiceProvider</span><span class="p">()</span>
 </span></span><span class="line"><span class="cl">            <span class="p">.</span><span class="n">GetRequiredService</span><span class="p">&lt;</span><span class="n">IDataProtectionProvider</span><span class="p">&gt;();</span>
 </span></span><span class="line"><span class="cl">    <span class="p">});</span>
-</span></span></code></pre></div><p>Authentication cookies are automatically encrypted using the configured Data Protection system. This prevents <strong>session hijacking</strong>, <strong>replay attacks</strong>, and <strong>tampering</strong>—security controls directly mapped to ISO 27001:2022 requirements for access control (A.5.15) and cryptographic protection (A.8.24).</p>
+</span></span></code></pre></div><p>Authentication cookies are automatically encrypted using the configured Data Protection system. This prevents <strong>forgery</strong>, <strong>disclosure of the ticket contents</strong>, and <strong>tampering</strong> (a stolen cookie can still be replayed until it expires)—security controls directly mapped to ISO 27001:2022 requirements for access control (A.5.15) and cryptographic protection (A.8.24).</p>
 
 
 
@@ -297,7 +299,7 @@
 </span></span><span class="line"><span class="cl">        <span class="k">return</span> <span class="n">argon2</span><span class="p">.</span><span class="n">GetBytes</span><span class="p">(</span><span class="n">HashSize</span><span class="p">);</span>
 </span></span><span class="line"><span class="cl">    <span class="p">}</span>
 </span></span><span class="line"><span class="cl"><span class="p">}</span>
-</span></span></code></pre></div><p>Argon2id combines the memory-hardness of Argon2i with the GPU-resistance of Argon2d. The algorithm&rsquo;s computational cost (128 MB memory, 4 iterations) makes brute-force attacks economically infeasible while remaining acceptable for single authentication attempts. The <a href="https://www.nuget.org/packages/Konscious.Security.Cryptography.Argon2" target="_blank" rel="noopener external noreferrer">Konscious.Security.Cryptography</a> NuGet package provides a solid implementation.</p>
+</span></span></code></pre></div><p>Argon2id combines the side-channel resistance of Argon2i with the GPU-resistance of Argon2d. The algorithm&rsquo;s computational cost (128 MB memory, 4 iterations) makes brute-force attacks economically infeasible while remaining acceptable for single authentication attempts. The <a href="https://www.nuget.org/packages/Konscious.Security.Cryptography.Argon2" target="_blank" rel="noopener external noreferrer">Konscious.Security.Cryptography</a> NuGet package provides a solid implementation.</p>
 
 
 
@@ -311,7 +313,7 @@
 </span></span><span class="line"><span class="cl">        <span class="n">options</span><span class="p">.</span><span class="n">AutoGenerateKeys</span> <span class="p">=</span> <span class="kc">true</span><span class="p">;</span>
 </span></span><span class="line"><span class="cl">        <span class="n">options</span><span class="p">.</span><span class="n">NewKeyLifetime</span> <span class="p">=</span> <span class="n">TimeSpan</span><span class="p">.</span><span class="n">FromDays</span><span class="p">(</span><span class="m">90</span><span class="p">);</span>
 </span></span><span class="line"><span class="cl">    <span class="p">});</span>
-</span></span></code></pre></div><p>When a key expires, the system generates a new key for all new encryption operations. Existing data encrypted with old keys remains decryptable because the key ring maintains historical keys. For manual rotation—say, after a security incident—use <code>IKeyManager.CreateNewKey()</code> with immediate activation.</p>
+</span></span></code></pre></div><p>When a key expires, the system generates a new key for all new encryption operations. Existing data encrypted with old keys remains decryptable because the key ring maintains historical keys. For manual rotation—say, after a security incident—use <code>IKeyManager.CreateNewKey()</code> with immediate activation, and revoke the compromised key with <code>RevokeKey()</code>. Data protected with a revoked key can no longer be read with a normal <code>Unprotect</code> call, so re-encrypt it first.</p>
 
 
 
@@ -337,7 +339,7 @@
 </span></span></span><span class="line"><span class="cl"><span class="w">          </span><span class="nt">path</span><span class="p">:</span><span class="w"> </span><span class="l">./</span><span class="w">
 </span></span></span><span class="line"><span class="cl"><span class="w">          </span><span class="nt">base</span><span class="p">:</span><span class="w"> </span><span class="l">${{ github.event.pull_request.base.sha }}</span><span class="w">
 </span></span></span><span class="line"><span class="cl"><span class="w">          </span><span class="nt">head</span><span class="p">:</span><span class="w"> </span><span class="l">${{ github.event.pull_request.head.sha }}</span><span class="w">
-</span></span></span></code></pre></div><p>This blocks merges containing hardcoded credentials or embedded encryption keys—enforceable controls that prevent non-compliant code from reaching production.</p>
+</span></span></span></code></pre></div><p>This fails the check when it finds credentials in a known format, and it blocks the merge if you make it a required status check—enforceable controls that prevent non-compliant code from reaching production.</p>
 
 
 
