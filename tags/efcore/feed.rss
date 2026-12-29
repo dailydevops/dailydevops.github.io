@@ -10,7 +10,7 @@
     <description>Recent content in EF Core: Migrations and Data Access Patterns on Daily DevOps &amp; .NET</description>
     <language>en</language>
     <copyright>© 2026 Daily DevOps &amp; .NET</copyright>
-    <lastBuildDate>Tue, 29 Dec 2026 17:04:12 +0000</lastBuildDate>
+    <lastBuildDate>Tue, 29 Dec 2026 17:57:15 +0000</lastBuildDate>
     <image>
       <url>https://daily-devops.net/images/logo_hu_4860a83d35cb068.png</url>
       <title>EF Core: Migrations and Data Access Patterns on Daily DevOps &amp; .NET</title>
@@ -29,13 +29,13 @@
       <pubDate>Thu, 09 Jul 2026 17:00:00 +0200</pubDate>
       <dc:creator>Martin Stühmer</dc:creator>
       <description>ExcludeFromMigrations() keeps plugin entities fully queryable in the host DbContext while stripping migration ownership of their tables. Combined with per-context migration history tables, IDesignTimeDbContextFactory, and an explicit application-layer data access pattern, it enables truly independent plugin schema evolution.</description>
-      <content:encoded><![CDATA[<p>In <a href="/posts/efcore-excludefrommigrations-1-the-problem/">Part 1</a>, I showed how EF Core&rsquo;s entity discovery pulls plugin tables into the host migration. The fix is <code>ExcludeFromMigrations()</code>, introduced in EF Core 5.0 and stable through EF Core 10. But the method name is slightly misleading: it does not remove the entity from the model. It removes migration ownership of the table. EF Core still knows the entity exists, still lets you query it, and still tracks changes. It just stops generating <code>CREATE</code>, <code>ALTER</code>, and <code>DROP</code> statements for that table in the current context&rsquo;s migrations.</p>
+      <content:encoded><![CDATA[<p>In <a href="https://daily-devops.net/posts/efcore-excludefrommigrations-1-the-problem/">Part 1</a>, I showed how EF Core&rsquo;s entity discovery pulls plugin tables into the host migration. The fix is <code>ExcludeFromMigrations()</code>, introduced in EF Core 5.0 and stable through EF Core 10. But the method name is slightly misleading: it does not remove the entity from the model. It removes migration ownership of the table. EF Core still knows the entity exists, still lets you query it, and still tracks changes. It just stops generating <code>CREATE</code>, <code>ALTER</code>, and <code>DROP</code> statements for that table in the current context&rsquo;s migrations.</p>
 <p>That distinction matters a lot. You keep the full EF Core query surface while ceding schema control back to whoever actually owns the table.</p>
 
 
 
 
-<h2 id="what-excludefrommigrations-does-and-does-not-do"><a href="/posts/efcore-excludefrommigrations-2-the-solution/#what-excludefrommigrations-does-and-does-not-do" title="What ExcludeFromMigrations Does and Does Not Do">What ExcludeFromMigrations Does and Does Not Do</a></h2>
+<h2 id="what-excludefrommigrations-does-and-does-not-do"><a href="https://daily-devops.net/posts/efcore-excludefrommigrations-2-the-solution/#what-excludefrommigrations-does-and-does-not-do" title="What ExcludeFromMigrations Does and Does Not Do">What ExcludeFromMigrations Does and Does Not Do</a></h2>
 <p>The API lives on <code>TableBuilder&lt;TEntity&gt;</code>:</p>
 <div class="highlight"><pre tabindex="0" class="chroma"><code class="language-csharp" data-lang="csharp"><span class="line"><span class="cl"><span class="n">modelBuilder</span><span class="p">.</span><span class="n">Entity</span><span class="p">&lt;</span><span class="n">Post</span><span class="p">&gt;()</span>
 </span></span><span class="line"><span class="cl">    <span class="p">.</span><span class="n">ToTable</span><span class="p">(</span><span class="s">&#34;Posts&#34;</span><span class="p">,</span> <span class="n">schema</span><span class="p">:</span> <span class="s">&#34;blog&#34;</span><span class="p">,</span> <span class="n">t</span> <span class="p">=&gt;</span> <span class="n">t</span><span class="p">.</span><span class="n">ExcludeFromMigrations</span><span class="p">());</span>
@@ -51,7 +51,7 @@
 
 
 
-<h2 id="the-fk-navigation-gotcha"><a href="/posts/efcore-excludefrommigrations-2-the-solution/#the-fk-navigation-gotcha" title="The FK Navigation Gotcha">The FK Navigation Gotcha</a></h2>
+<h2 id="the-fk-navigation-gotcha"><a href="https://daily-devops.net/posts/efcore-excludefrommigrations-2-the-solution/#the-fk-navigation-gotcha" title="The FK Navigation Gotcha">The FK Navigation Gotcha</a></h2>
 <p>Here is where developers hit the wall. EF Core GitHub issue <a href="https://github.com/dotnet/efcore/issues/23639" target="_blank" rel="noopener external noreferrer">#23639</a> describes the behavior: when the host <code>DbContext</code> has a <strong>configured navigation property</strong> pointing at an excluded entity, EF Core regenerates <code>DROP FOREIGN KEY</code> and <code>ADD FOREIGN KEY</code> operations on every subsequent migration, even when nothing has changed. The migration diff incorrectly thinks the FK (foreign key) needs recreation.</p>
 <p>The fix is unambiguous: <strong>do not configure navigation properties across context boundaries</strong>. The host context should reference plugin entities by foreign key column value only. The entity type stays in the model for queries, but no relationship is configured.</p>
 <div class="highlight"><pre tabindex="0" class="chroma"><code class="language-csharp" data-lang="csharp"><span class="line"><span class="cl"><span class="c1">// Bad: navigation property across context boundary</span>
@@ -72,7 +72,7 @@
 
 
 
-<h2 id="layer-1-host-context-excludes-plugin-tables"><a href="/posts/efcore-excludefrommigrations-2-the-solution/#layer-1-host-context-excludes-plugin-tables" title="Layer 1: Host Context Excludes Plugin Tables">Layer 1: Host Context Excludes Plugin Tables</a></h2>
+<h2 id="layer-1-host-context-excludes-plugin-tables"><a href="https://daily-devops.net/posts/efcore-excludefrommigrations-2-the-solution/#layer-1-host-context-excludes-plugin-tables" title="Layer 1: Host Context Excludes Plugin Tables">Layer 1: Host Context Excludes Plugin Tables</a></h2>
 <p>The host <code>DbContext</code> can still know about plugin entities for raw queries, reporting joins, and dashboard aggregates. It just does not own the tables:</p>
 <div class="highlight"><pre tabindex="0" class="chroma"><code class="language-csharp" data-lang="csharp"><span class="line"><span class="cl"><span class="kd">public</span> <span class="k">class</span> <span class="nc">CmsDbContext</span><span class="p">(</span><span class="n">DbContextOptions</span><span class="p">&lt;</span><span class="n">CmsDbContext</span><span class="p">&gt;</span> <span class="n">options</span><span class="p">)</span> <span class="p">:</span> <span class="n">DbContext</span><span class="p">(</span><span class="n">options</span><span class="p">)</span>
 </span></span><span class="line"><span class="cl"><span class="p">{</span>
@@ -92,7 +92,7 @@
 
 
 
-<h2 id="layer-2-plugin-context-owns-its-tables"><a href="/posts/efcore-excludefrommigrations-2-the-solution/#layer-2-plugin-context-owns-its-tables" title="Layer 2: Plugin Context Owns Its Tables">Layer 2: Plugin Context Owns Its Tables</a></h2>
+<h2 id="layer-2-plugin-context-owns-its-tables"><a href="https://daily-devops.net/posts/efcore-excludefrommigrations-2-the-solution/#layer-2-plugin-context-owns-its-tables" title="Layer 2: Plugin Context Owns Its Tables">Layer 2: Plugin Context Owns Its Tables</a></h2>
 <p>The plugin ships its own <code>DbContext</code> with full ownership of its schema. No <code>ExcludeFromMigrations</code> needed here. This context is the authoritative owner:</p>
 <div class="highlight"><pre tabindex="0" class="chroma"><code class="language-csharp" data-lang="csharp"><span class="line"><span class="cl"><span class="kd">public</span> <span class="k">class</span> <span class="nc">BlogPluginDbContext</span><span class="p">(</span><span class="n">DbContextOptions</span><span class="p">&lt;</span><span class="n">BlogPluginDbContext</span><span class="p">&gt;</span> <span class="n">options</span><span class="p">)</span>
 </span></span><span class="line"><span class="cl">    <span class="p">:</span> <span class="n">DbContext</span><span class="p">(</span><span class="n">options</span><span class="p">)</span>
@@ -117,7 +117,7 @@
 
 
 
-<h3 id="migration-isolation-via-idesigntimedbcontextfactory"><a href="/posts/efcore-excludefrommigrations-2-the-solution/#migration-isolation-via-idesigntimedbcontextfactory" title="Migration Isolation via IDesignTimeDbContextFactory">Migration Isolation via IDesignTimeDbContextFactory</a></h3>
+<h3 id="migration-isolation-via-idesigntimedbcontextfactory"><a href="https://daily-devops.net/posts/efcore-excludefrommigrations-2-the-solution/#migration-isolation-via-idesigntimedbcontextfactory" title="Migration Isolation via IDesignTimeDbContextFactory">Migration Isolation via IDesignTimeDbContextFactory</a></h3>
 <p>For <code>dotnet ef migrations add</code> to work from the plugin project at design time, the plugin needs an <code>IDesignTimeDbContextFactory</code>. This tells the EF tooling how to instantiate the context independently of the host DI container:</p>
 <div class="highlight"><pre tabindex="0" class="chroma"><code class="language-csharp" data-lang="csharp"><span class="line"><span class="cl"><span class="kd">public</span> <span class="k">class</span> <span class="nc">BlogPluginDbContextFactory</span> <span class="p">:</span> <span class="n">IDesignTimeDbContextFactory</span><span class="p">&lt;</span><span class="n">BlogPluginDbContext</span><span class="p">&gt;</span>
 </span></span><span class="line"><span class="cl"><span class="p">{</span>
@@ -146,7 +146,7 @@
 
 
 
-<h3 id="host-registration"><a href="/posts/efcore-excludefrommigrations-2-the-solution/#host-registration" title="Host Registration">Host Registration</a></h3>
+<h3 id="host-registration"><a href="https://daily-devops.net/posts/efcore-excludefrommigrations-2-the-solution/#host-registration" title="Host Registration">Host Registration</a></h3>
 <p>When registering both contexts at startup, the host needs the plugin&rsquo;s migration assembly and history table:</p>
 <div class="highlight"><pre tabindex="0" class="chroma"><code class="language-csharp" data-lang="csharp"><span class="line"><span class="cl"><span class="n">builder</span><span class="p">.</span><span class="n">Services</span><span class="p">.</span><span class="n">AddDbContext</span><span class="p">&lt;</span><span class="n">CmsDbContext</span><span class="p">&gt;(</span><span class="n">options</span> <span class="p">=&gt;</span>
 </span></span><span class="line"><span class="cl">    <span class="n">options</span><span class="p">.</span><span class="n">UseSqlServer</span><span class="p">(</span><span class="n">connectionString</span><span class="p">,</span>
@@ -160,7 +160,7 @@
 
 
 
-<h2 id="layer-3-cross-context-data-in-the-application-layer"><a href="/posts/efcore-excludefrommigrations-2-the-solution/#layer-3-cross-context-data-in-the-application-layer" title="Layer 3: Cross-Context Data in the Application Layer">Layer 3: Cross-Context Data in the Application Layer</a></h2>
+<h2 id="layer-3-cross-context-data-in-the-application-layer"><a href="https://daily-devops.net/posts/efcore-excludefrommigrations-2-the-solution/#layer-3-cross-context-data-in-the-application-layer" title="Layer 3: Cross-Context Data in the Application Layer">Layer 3: Cross-Context Data in the Application Layer</a></h2>
 <p>With navigation properties removed across context boundaries, loading related data requires two queries. This is an explicit data access pattern that makes the context boundary visible in code, which is actually a feature rather than a limitation:</p>
 <div class="highlight"><pre tabindex="0" class="chroma"><code class="language-csharp" data-lang="csharp"><span class="line"><span class="cl"><span class="kd">public</span> <span class="kd">async</span> <span class="n">Task</span><span class="p">&lt;</span><span class="n">PostWithAuthorDto</span><span class="p">&gt;</span> <span class="n">GetPostWithAuthorAsync</span><span class="p">(</span><span class="n">Guid</span> <span class="n">postId</span><span class="p">)</span>
 </span></span><span class="line"><span class="cl"><span class="p">{</span>
@@ -181,7 +181,7 @@
 
 
 
-<h2 id="startup-migration-ordering"><a href="/posts/efcore-excludefrommigrations-2-the-solution/#startup-migration-ordering" title="Startup Migration Ordering">Startup Migration Ordering</a></h2>
+<h2 id="startup-migration-ordering"><a href="https://daily-devops.net/posts/efcore-excludefrommigrations-2-the-solution/#startup-migration-ordering" title="Startup Migration Ordering">Startup Migration Ordering</a></h2>
 <p>When applying migrations at startup, order matters. Host tables often serve as the parent side of foreign keys that plugins reference. Apply the host first:</p>
 <div class="highlight"><pre tabindex="0" class="chroma"><code class="language-csharp" data-lang="csharp"><span class="line"><span class="cl"><span class="k">using</span> <span class="nn">var</span> <span class="n">scope</span> <span class="p">=</span> <span class="n">app</span><span class="p">.</span><span class="n">Services</span><span class="p">.</span><span class="n">CreateScope</span><span class="p">();</span>
 </span></span><span class="line"><span class="cl">
@@ -208,7 +208,7 @@
 
 
 
-<h2 id="integration-testing"><a href="/posts/efcore-excludefrommigrations-2-the-solution/#integration-testing" title="Integration Testing">Integration Testing</a></h2>
+<h2 id="integration-testing"><a href="https://daily-devops.net/posts/efcore-excludefrommigrations-2-the-solution/#integration-testing" title="Integration Testing">Integration Testing</a></h2>
 <p>With each context owning its own migration history, testing follows the same separation. The host context and plugin context apply their migrations independently in test setup:</p>
 <div class="highlight"><pre tabindex="0" class="chroma"><code class="language-csharp" data-lang="csharp"><span class="line"><span class="cl"><span class="kd">public</span> <span class="k">class</span> <span class="nc">BlogPluginTests</span> <span class="p">:</span> <span class="n">IAsyncLifetime</span>
 </span></span><span class="line"><span class="cl"><span class="p">{</span>
@@ -235,7 +235,7 @@
 
 
 
-<h2 id="when-to-use-this-pattern-vs-a-unified-context"><a href="/posts/efcore-excludefrommigrations-2-the-solution/#when-to-use-this-pattern-vs-a-unified-context" title="When to Use This Pattern vs. a Unified Context">When to Use This Pattern vs. a Unified Context</a></h2>
+<h2 id="when-to-use-this-pattern-vs-a-unified-context"><a href="https://daily-devops.net/posts/efcore-excludefrommigrations-2-the-solution/#when-to-use-this-pattern-vs-a-unified-context" title="When to Use This Pattern vs. a Unified Context">When to Use This Pattern vs. a Unified Context</a></h2>
 <p>The alternative is a unified context: one <code>DbContext</code> that calls each module&rsquo;s <code>OnModelCreating</code> registration method, merging all modules into one migration timeline. One <code>dotnet ef migrations add</code> covers everything, and startup ordering concerns disappear.</p>
 <p>The cost is coupling. A broken model configuration in one module blocks migrations for every other module. Teams cannot evolve schemas independently. Removing a module requires surgery on the shared migration history. You cannot just uninstall a plugin and move on.</p>
 <p>The <code>ExcludeFromMigrations</code> pattern prioritizes <strong>plugin autonomy</strong> over <strong>operational simplicity</strong>. Choose it when:</p>
@@ -256,7 +256,7 @@
 
 
 
-<h2 id="the-complete-picture"><a href="/posts/efcore-excludefrommigrations-2-the-solution/#the-complete-picture" title="The Complete Picture">The Complete Picture</a></h2>
+<h2 id="the-complete-picture"><a href="https://daily-devops.net/posts/efcore-excludefrommigrations-2-the-solution/#the-complete-picture" title="The Complete Picture">The Complete Picture</a></h2>
 <p><code>ExcludeFromMigrations()</code> is precise. It removes DDL ownership without touching query capability. The full pattern is:</p>
 <ul>
 <li><strong>Host context</strong>: <code>ExcludeFromMigrations()</code> for each plugin entity, no navigation properties across context boundaries</li>
@@ -267,7 +267,7 @@
 </ul>
 <p>That is a foundation for plugin-based systems that can evolve their schemas independently, install and uninstall cleanly, and stay decoupled from the host&rsquo;s migration timeline.</p>
 ]]></content:encoded>
-      <enclosure url="https://daily-devops.net/images/extensions.png" type="image/png" length="0"/>
+      <enclosure url="https://daily-devops.net/images/extensions.png" type="image/png" length="108190"/>
       <media:content url="https://daily-devops.net/images/extensions.png" medium="image"/>
       <category>efcore</category>
       <category>dotnet</category>
@@ -288,7 +288,7 @@
 
 
 
-<h2 id="how-ef-core-discovers-entities"><a href="/posts/efcore-excludefrommigrations-1-the-problem/#how-ef-core-discovers-entities" title="How EF Core Discovers Entities">How EF Core Discovers Entities</a></h2>
+<h2 id="how-ef-core-discovers-entities"><a href="https://daily-devops.net/posts/efcore-excludefrommigrations-1-the-problem/#how-ef-core-discovers-entities" title="How EF Core Discovers Entities">How EF Core Discovers Entities</a></h2>
 <p>When <code>OnModelCreating</code> runs, EF Core does not stop at the types you explicitly registered via <code>DbSet&lt;T&gt;</code> properties. It traverses navigation properties. If your host <code>DbContext</code> has a <code>DbSet&lt;Page&gt;</code>, and <code>Page</code> has a navigation property to a <code>Post</code> (which belongs to the blog plugin), EF Core follows that relationship and includes <code>Post</code> in the model. From EF Core&rsquo;s perspective, it found an entity type, and it adds it to the migration.</p>
 <p>This behavior is intentional and generally useful. In a straightforward application with a single context, you want EF Core to discover related entities automatically. But in a plugin architecture, this auto-discovery crosses a boundary it should not cross.</p>
 <p>The same thing happens when a host <code>DbContext</code> has an explicit <code>modelBuilder.Entity&lt;Post&gt;()</code> call (perhaps to configure a query filter or join behavior) without any instruction about who owns the table. EF Core registers it, includes it in migrations, and now the host migration file contains <code>CREATE TABLE [blog].[Posts]</code>.</p>
@@ -297,7 +297,7 @@
 
 
 
-<h3 id="entity-configuration-scanning"><a href="/posts/efcore-excludefrommigrations-1-the-problem/#entity-configuration-scanning" title="Entity Configuration Scanning">Entity Configuration Scanning</a></h3>
+<h3 id="entity-configuration-scanning"><a href="https://daily-devops.net/posts/efcore-excludefrommigrations-1-the-problem/#entity-configuration-scanning" title="Entity Configuration Scanning">Entity Configuration Scanning</a></h3>
 <p>The discovery problem compounds when you use <code>ApplyConfigurationsFromAssembly</code>. This method scans an assembly for all classes implementing <code>IEntityTypeConfiguration&lt;T&gt;</code> and applies them automatically. When the host scans a plugin assembly to load query configurations or read model conventions, it pulls in every entity configuration the plugin defines, regardless of whether those configurations were intended for the plugin&rsquo;s own context.</p>
 <div class="highlight"><pre tabindex="0" class="chroma"><code class="language-csharp" data-lang="csharp"><span class="line"><span class="cl"><span class="c1">// Looks tidy. Silently imports every plugin entity configuration.</span>
 </span></span><span class="line"><span class="cl"><span class="kd">protected</span> <span class="kd">override</span> <span class="k">void</span> <span class="n">OnModelCreating</span><span class="p">(</span><span class="n">ModelBuilder</span> <span class="n">modelBuilder</span><span class="p">)</span>
@@ -309,7 +309,7 @@
 
 
 
-<h2 id="the-three-failure-modes"><a href="/posts/efcore-excludefrommigrations-1-the-problem/#the-three-failure-modes" title="The Three Failure Modes">The Three Failure Modes</a></h2>
+<h2 id="the-three-failure-modes"><a href="https://daily-devops.net/posts/efcore-excludefrommigrations-1-the-problem/#the-three-failure-modes" title="The Three Failure Modes">The Three Failure Modes</a></h2>
 <p>Once the host migration owns plugin tables, you are dealing with three distinct failure modes, each painful in its own way.</p>
 <p><strong>Duplicate schema creation.</strong> The plugin ships its own <code>DbContext</code> with its own migrations. When the plugin&rsquo;s migrations run, they attempt to create <code>blog.Posts</code>. The host already created it. The migration fails with a &ldquo;table already exists&rdquo; error, or worse, silently produces inconsistent state depending on how your deployment pipeline handles idempotency.</p>
 <p><strong>Schema drift.</strong> The plugin&rsquo;s team adds a column to <code>Post</code>. They create a plugin migration. The host knows nothing about this column. It has its own snapshot, its own view of <code>Post</code> from whenever it first discovered the entity. The host migration model and the plugin migration model diverge. Now adding any unrelated host migration produces incorrect diff output, and the plugin schema change is either duplicated or lost depending on which context runs first.</p>
@@ -319,13 +319,13 @@
 
 
 
-<h2 id="a-concrete-look-at-the-bad-migration"><a href="/posts/efcore-excludefrommigrations-1-the-problem/#a-concrete-look-at-the-bad-migration" title="A Concrete Look at the Bad Migration">A Concrete Look at the Bad Migration</a></h2>
+<h2 id="a-concrete-look-at-the-bad-migration"><a href="https://daily-devops.net/posts/efcore-excludefrommigrations-1-the-problem/#a-concrete-look-at-the-bad-migration" title="A Concrete Look at the Bad Migration">A Concrete Look at the Bad Migration</a></h2>
 <p>Here is what a contaminated host migration looks like. Assume the host has a <code>CmsDbContext</code> with a <code>DbSet&lt;Page&gt;</code>. The plugin has a <code>Post</code> entity with an <code>AuthorId</code> property. The host also exposes <code>Post</code> via a <code>DbSet&lt;Post&gt;</code> property for dashboard queries.</p>
 
 
 
 
-<h3 id="the-contaminated-dbcontext"><a href="/posts/efcore-excludefrommigrations-1-the-problem/#the-contaminated-dbcontext" title="The Contaminated DbContext">The Contaminated DbContext</a></h3>
+<h3 id="the-contaminated-dbcontext"><a href="https://daily-devops.net/posts/efcore-excludefrommigrations-1-the-problem/#the-contaminated-dbcontext" title="The Contaminated DbContext">The Contaminated DbContext</a></h3>
 <div class="highlight"><pre tabindex="0" class="chroma"><code class="language-csharp" data-lang="csharp"><span class="line"><span class="cl"><span class="kd">public</span> <span class="k">class</span> <span class="nc">CmsDbContext</span><span class="p">(</span><span class="n">DbContextOptions</span><span class="p">&lt;</span><span class="n">CmsDbContext</span><span class="p">&gt;</span> <span class="n">options</span><span class="p">)</span> <span class="p">:</span> <span class="n">DbContext</span><span class="p">(</span><span class="n">options</span><span class="p">)</span>
 </span></span><span class="line"><span class="cl"><span class="p">{</span>
 </span></span><span class="line"><span class="cl">    <span class="kd">public</span> <span class="n">DbSet</span><span class="p">&lt;</span><span class="n">Page</span><span class="p">&gt;</span> <span class="n">Pages</span> <span class="p">=&gt;</span> <span class="n">Set</span><span class="p">&lt;</span><span class="n">Page</span><span class="p">&gt;();</span>
@@ -341,7 +341,7 @@
 
 
 
-<h3 id="what-ef-core-generates"><a href="/posts/efcore-excludefrommigrations-1-the-problem/#what-ef-core-generates" title="What EF Core Generates">What EF Core Generates</a></h3>
+<h3 id="what-ef-core-generates"><a href="https://daily-devops.net/posts/efcore-excludefrommigrations-1-the-problem/#what-ef-core-generates" title="What EF Core Generates">What EF Core Generates</a></h3>
 <p>Running <code>dotnet ef migrations add InitialCms</code> produces something like this in the generated migration:</p>
 <div class="highlight"><pre tabindex="0" class="chroma"><code class="language-csharp" data-lang="csharp"><span class="line"><span class="cl"><span class="kd">protected</span> <span class="kd">override</span> <span class="k">void</span> <span class="n">Up</span><span class="p">(</span><span class="n">MigrationBuilder</span> <span class="n">migrationBuilder</span><span class="p">)</span>
 </span></span><span class="line"><span class="cl"><span class="p">{</span>
@@ -376,7 +376,7 @@
 
 
 
-<h2 id="the-model-snapshot-trap"><a href="/posts/efcore-excludefrommigrations-1-the-problem/#the-model-snapshot-trap" title="The Model Snapshot Trap">The Model Snapshot Trap</a></h2>
+<h2 id="the-model-snapshot-trap"><a href="https://daily-devops.net/posts/efcore-excludefrommigrations-1-the-problem/#the-model-snapshot-trap" title="The Model Snapshot Trap">The Model Snapshot Trap</a></h2>
 <p>EF Core&rsquo;s migration system works by diffing the current model against a stored snapshot. That snapshot lives in <code>CmsDbContextModelSnapshot.cs</code> next to your migration files, and EF Core generates and updates it automatically every time you run <code>dotnet ef migrations add</code>.</p>
 <p>Once a plugin entity appears in a migration, it enters the snapshot. Removing the <code>DbSet&lt;Post&gt;</code> property from <code>CmsDbContext</code> does not clean the snapshot. When you run the next migration (even one completely unrelated to posts), EF Core diffs the new model (no <code>Post</code>) against the snapshot (has <code>Post</code>) and generates a <code>DROP TABLE [blog].[Posts]</code> statement. If that migration reaches production, you have deleted the plugin&rsquo;s data.</p>
 <p>The snapshot trap makes contamination sticky. You cannot simply stop referencing the plugin entity and move on. You have to either:</p>
@@ -390,13 +390,13 @@
 
 
 
-<h2 id="why-the-obvious-fixes-fall-short"><a href="/posts/efcore-excludefrommigrations-1-the-problem/#why-the-obvious-fixes-fall-short" title="Why the Obvious Fixes Fall Short">Why the Obvious Fixes Fall Short</a></h2>
+<h2 id="why-the-obvious-fixes-fall-short"><a href="https://daily-devops.net/posts/efcore-excludefrommigrations-1-the-problem/#why-the-obvious-fixes-fall-short" title="Why the Obvious Fixes Fall Short">Why the Obvious Fixes Fall Short</a></h2>
 <p>The instinctive response is to reach for <code>modelBuilder.Ignore&lt;Post&gt;()</code> or the <code>[NotMapped]</code> attribute. Both work, in the sense that EF Core stops generating migrations for the entity. But they also strip EF Core&rsquo;s awareness of the type entirely. You can no longer query <code>Posts</code> through the <code>CmsDbContext</code>. If your dashboard needs to join pages with posts, you have lost EF Core&rsquo;s ability to help you do that.</p>
 <p>Take the dashboard scenario from earlier as a concrete case. A &ldquo;recent activity&rdquo; widget needs pages joined with their latest posts, filtered by author and ordered by publish date. With <code>Post</code> mapped, that is one LINQ query. Call <code>Ignore&lt;Post&gt;()</code> and that query is gone: you are left writing raw SQL against <code>blog.Posts</code>, or standing up a second <code>DbContext</code> and stitching results together in memory. Both cost real maintenance effort for a problem unrelated to the dashboard feature.</p>
 <p><code>HasNoKey()</code> combined with <code>.ToView(&quot;Posts&quot;, &quot;blog&quot;)</code> is closer: the entity becomes read-only and EF Core skips migration generation for views. But it changes the entity&rsquo;s semantics to a view mapping, which is semantically wrong (it is a table), and it blocks insert/update/delete scenarios you might legitimately need.</p>
 <p>What you actually want is a way to tell EF Core: &ldquo;know about this entity, keep it in the model, let me query it, but do not touch its table in migrations.&rdquo; That precise capability exists. It is a single method call, and it keeps the full EF Core query surface intact while handing schema ownership back to the plugin. That is the subject of Part 2 of this series.</p>
 ]]></content:encoded>
-      <enclosure url="https://daily-devops.net/images/extensions.png" type="image/png" length="0"/>
+      <enclosure url="https://daily-devops.net/images/extensions.png" type="image/png" length="108190"/>
       <media:content url="https://daily-devops.net/images/extensions.png" medium="image"/>
       <category>efcore</category>
       <category>dotnet</category>

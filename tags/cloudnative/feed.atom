@@ -36,14 +36,14 @@
 
 
 
-<h2 id="the-real-cost-center-not-the-model-call"><a href="/posts/dotnet-11-performance-ai-services/#the-real-cost-center-not-the-model-call" title="The Real Cost Center: Not the Model Call">The Real Cost Center: Not the Model Call</a></h2>
+<h2 id="the-real-cost-center-not-the-model-call"><a href="https://daily-devops.net/posts/dotnet-11-performance-ai-services/#the-real-cost-center-not-the-model-call" title="The Real Cost Center: Not the Model Call">The Real Cost Center: Not the Model Call</a></h2>
 <p>Before the enthusiasm gets ahead of the argument: if your service makes a 400 millisecond call to an inference endpoint, no JIT improvement in any .NET release will make that call faster. The model latency dwarfs everything discussed here. That is not a caveat, it is the framing you need for the rest of this article.</p>
 <p>What .NET 11 improves is everything around that call: the request pipeline, the async plumbing, the pre- and post-processing loops that genuinely run on your CPU. In a gateway or embedding service, that &ldquo;everything around&rdquo; is a bigger slice of your infrastructure bill than it looks at first glance, because you are usually running many concurrent requests per instance, and every one of them pays the async and allocation tax independently.</p>
 
 
 
 
-<h2 id="the-timeout-pattern-that-leaks-ca2027"><a href="/posts/dotnet-11-performance-ai-services/#the-timeout-pattern-that-leaks-ca2027" title="The Timeout Pattern That Leaks: CA2027">The Timeout Pattern That Leaks: CA2027</a></h2>
+<h2 id="the-timeout-pattern-that-leaks-ca2027"><a href="https://daily-devops.net/posts/dotnet-11-performance-ai-services/#the-timeout-pattern-that-leaks-ca2027" title="The Timeout Pattern That Leaks: CA2027">The Timeout Pattern That Leaks: CA2027</a></h2>
 <p>Before getting into the runtime internals, one small addition deserves top billing precisely because it targets the cancellation-heavy code path this article opened with. .NET 11&rsquo;s SDK ships a new analyzer, <code>CA2027</code>, that flags a pattern I have found in production gateway code more times than I care to admit:</p>
 <div class="highlight"><pre tabindex="0" class="chroma"><code class="language-csharp" data-lang="csharp"><span class="line"><span class="cl"><span class="n">Task</span> <span class="n">someTask</span> <span class="p">=</span> <span class="n">CallModelAsync</span><span class="p">(</span><span class="n">prompt</span><span class="p">,</span> <span class="n">cancellationToken</span><span class="p">);</span>
 </span></span><span class="line"><span class="cl"><span class="k">if</span> <span class="p">(</span><span class="k">await</span> <span class="n">Task</span><span class="p">.</span><span class="n">WhenAny</span><span class="p">(</span><span class="n">someTask</span><span class="p">,</span> <span class="n">Task</span><span class="p">.</span><span class="n">Delay</span><span class="p">(</span><span class="n">timeout</span><span class="p">))</span> <span class="p">!=</span> <span class="n">someTask</span><span class="p">)</span>
@@ -56,7 +56,7 @@
 
 
 
-<h2 id="runtime-async-fixing-the-part-that-was-always-broken-for-streaming-apis"><a href="/posts/dotnet-11-performance-ai-services/#runtime-async-fixing-the-part-that-was-always-broken-for-streaming-apis" title="Runtime Async: Fixing the Part That Was Always Broken for Streaming APIs">Runtime Async: Fixing the Part That Was Always Broken for Streaming APIs</a></h2>
+<h2 id="runtime-async-fixing-the-part-that-was-always-broken-for-streaming-apis"><a href="https://daily-devops.net/posts/dotnet-11-performance-ai-services/#runtime-async-fixing-the-part-that-was-always-broken-for-streaming-apis" title="Runtime Async: Fixing the Part That Was Always Broken for Streaming APIs">Runtime Async: Fixing the Part That Was Always Broken for Streaming APIs</a></h2>
 <p>.NET 11 introduces runtime async, a reimplementation of <code>async</code>/<code>await</code> where the JIT, not the C# compiler, handles the state machine transformation. You opt in per project:</p>
 <div class="highlight"><pre tabindex="0" class="chroma"><code class="language-xml" data-lang="xml"><span class="line"><span class="cl"><span class="nt">&lt;Project</span> <span class="na">Sdk=</span><span class="s">&#34;Microsoft.NET.Sdk&#34;</span><span class="nt">&gt;</span>
 </span></span><span class="line"><span class="cl">  <span class="nt">&lt;PropertyGroup&gt;</span>
@@ -76,7 +76,7 @@
 
 
 
-<h2 id="allocation-lean-jit-output-fewer-gc-pauses-you-didnt-choose"><a href="/posts/dotnet-11-performance-ai-services/#allocation-lean-jit-output-fewer-gc-pauses-you-didnt-choose" title="Allocation-Lean JIT Output: Fewer GC Pauses You Didn&rsquo;t Choose">Allocation-Lean JIT Output: Fewer GC Pauses You Didn&rsquo;t Choose</a></h2>
+<h2 id="allocation-lean-jit-output-fewer-gc-pauses-you-didnt-choose"><a href="https://daily-devops.net/posts/dotnet-11-performance-ai-services/#allocation-lean-jit-output-fewer-gc-pauses-you-didnt-choose" title="Allocation-Lean JIT Output: Fewer GC Pauses You Didn&rsquo;t Choose">Allocation-Lean JIT Output: Fewer GC Pauses You Didn&rsquo;t Choose</a></h2>
 <p>.NET 11 also ships a batch of JIT deabstraction improvements: eliminating boxing allocations the compiler can prove never escape, devirtualizing generic virtual method calls so they can be inlined, and stack-allocating enumerators that previously heap-allocated. None of these require code changes. You retarget to <code>net11.0</code>, and the JIT does the rest.</p>
 <p>I want to be precise about what these buy you, because the source material does not include a dedicated GC-tuning or latency-mode section for .NET 11, and I am not going to invent numbers to make the story tidier. What it does show is allocation reduction at the call-site level: a nullable-formatting benchmark goes from 9.583 nanoseconds with a 24-byte heap allocation to 1.987 nanoseconds with none, because the JIT can now prove the temporary box never escapes the method. A <code>foreach</code> over a readonly instance field enumerator improves from 13.874 to 2.674 nanoseconds by eliminating a 32-byte heap allocation the same way. Fewer allocations per request is a direct, well-understood lever on GC pressure: less garbage means fewer Gen0 collections, and fewer Gen0 collections means fewer of the small, hard-to-explain latency spikes that show up in your p99 and p999 graphs without an obvious root cause.</p>
 <p>There is one genuinely GC-adjacent change worth calling out for pipelines that build up collections of reference types: storing an object into an array in .NET requires both a covariance check (arrays are covariant, so the runtime must verify a <code>TDerived[]</code> used as an <code>object[]</code> actually accepts the instance you are storing) and a GC write barrier to keep the generational collector&rsquo;s bookkeeping correct. .NET 11 exposes both operations directly to the JIT instead of routing them through an opaque runtime helper, so when the JIT knows the array&rsquo;s exact type at compile time, it can eliminate the covariance check outright and generate a leaner write barrier. If your embedding or chunking pipeline builds arrays of reference-typed results (batches of tokenized segments, wrapped vectors, response DTOs), this is a real, if modest, reduction in per-store overhead that scales with how many objects you shuffle through arrays per request.</p>
@@ -85,7 +85,7 @@
 
 
 
-<h2 id="bounds-check-elimination-the-part-that-touches-your-tokenization-loop"><a href="/posts/dotnet-11-performance-ai-services/#bounds-check-elimination-the-part-that-touches-your-tokenization-loop" title="Bounds-Check Elimination: The Part That Touches Your Tokenization Loop">Bounds-Check Elimination: The Part That Touches Your Tokenization Loop</a></h2>
+<h2 id="bounds-check-elimination-the-part-that-touches-your-tokenization-loop"><a href="https://daily-devops.net/posts/dotnet-11-performance-ai-services/#bounds-check-elimination-the-part-that-touches-your-tokenization-loop" title="Bounds-Check Elimination: The Part That Touches Your Tokenization Loop">Bounds-Check Elimination: The Part That Touches Your Tokenization Loop</a></h2>
 <p>If your service does its own pre-processing, tokenization, chunking, sliding-window construction, or vector math over embeddings, it is very likely operating over <code>Span&lt;T&gt;</code> or arrays in tight loops. .NET 11&rsquo;s JIT gets noticeably better at proving array and span accesses are safe without a runtime bounds check, including consolidating multiple checks into a single guard for loops that touch several elements at once.</p>
 <p>You do not need to write anything special to get whatever the JIT can prove here. The loop below is the shape of code this work targets, a bounds-guarded index over a span inside a tight loop, and it compiles unchanged against <code>net11.0</code>:</p>
 <div class="highlight"><pre tabindex="0" class="chroma"><code class="language-csharp" data-lang="csharp"><span class="line"><span class="cl"><span class="c1">// Cosine similarity over two normalized embedding vectors.</span>
@@ -104,31 +104,31 @@
 </span></span><span class="line"><span class="cl">    <span class="p">}</span>
 </span></span><span class="line"><span class="cl">    <span class="k">return</span> <span class="n">sum</span><span class="p">;</span>
 </span></span><span class="line"><span class="cl"><span class="p">}</span>
-</span></span></code></pre></div><p>This is the one part of .NET 11&rsquo;s performance work that I would explicitly not try to explain in depth here. How the JIT proves a given access is safe (loop cloning, same-block assertion propagation, unsigned comparison tricks) is genuinely interesting, and a <a href="/posts/dotnet-11-jit-internals/">companion deep dive on the JIT internals</a> covers that ground with the actual benchmarked patterns. What matters for the AI-workload angle is simpler: if you run vector math, tokenization, or batch chunking in hot loops, more of your index checks fall away without you writing <code>unsafe</code> code or hand-rolling pointer arithmetic to work around them, and that adds up across every request that touches an embedding. Whether it moves the needle on any specific loop of yours is worth measuring, not assuming.</p>
+</span></span></code></pre></div><p>This is the one part of .NET 11&rsquo;s performance work that I would explicitly not try to explain in depth here. How the JIT proves a given access is safe (loop cloning, same-block assertion propagation, unsigned comparison tricks) is genuinely interesting, and a <a href="https://daily-devops.net/posts/dotnet-11-jit-internals/">companion deep dive on the JIT internals</a> covers that ground with the actual benchmarked patterns. What matters for the AI-workload angle is simpler: if you run vector math, tokenization, or batch chunking in hot loops, more of your index checks fall away without you writing <code>unsafe</code> code or hand-rolling pointer arithmetic to work around them, and that adds up across every request that touches an embedding. Whether it moves the needle on any specific loop of yours is worth measuring, not assuming.</p>
 
 
 
 
-<h2 id="the-plumbing-between-your-api-and-the-model"><a href="/posts/dotnet-11-performance-ai-services/#the-plumbing-between-your-api-and-the-model" title="The Plumbing Between Your API and the Model">The Plumbing Between Your API and the Model</a></h2>
+<h2 id="the-plumbing-between-your-api-and-the-model"><a href="https://daily-devops.net/posts/dotnet-11-performance-ai-services/#the-plumbing-between-your-api-and-the-model" title="The Plumbing Between Your API and the Model">The Plumbing Between Your API and the Model</a></h2>
 <p>Everything so far sits inside your process. A few more .NET 11 changes sit at the boundary, in the JSON serialization and connection-handling code that every request touches on its way in and out.</p>
 
 
 
 
-<h3 id="serializing-what-the-model-sends-back"><a href="/posts/dotnet-11-performance-ai-services/#serializing-what-the-model-sends-back" title="Serializing What the Model Sends Back">Serializing What the Model Sends Back</a></h3>
+<h3 id="serializing-what-the-model-sends-back"><a href="https://daily-devops.net/posts/dotnet-11-performance-ai-services/#serializing-what-the-model-sends-back" title="Serializing What the Model Sends Back">Serializing What the Model Sends Back</a></h3>
 <p>Model request and response bodies are JSON almost without exception, whether that is a chat completion payload, a batch of embedding vectors, or a tool-call result. <code>Utf8JsonWriter</code> in .NET 11 gets a precomputed <code>SearchValues</code> set for the default escaping rules instead of routing every character through <code>JavaScriptEncoder.Default</code>, and the escape-writing helper now receives only the exact byte range it is allowed to write, so the JIT can prove the write fits once and drop the per-byte bounds checks. Microsoft&rsquo;s own benchmark, serializing a 2,048-character string made entirely of quotation marks, a deliberately worst-case input designed to maximize escaping work, drops from 30.83 to 7.875 microseconds. Your actual payloads will not be 100 percent escape characters, so do not expect that ratio in production; the honest takeaway is that heavily escaped or non-ASCII-heavy JSON, which shows up more than you would like in prompts and generated text, got meaningfully cheaper to write. On the read side, <code>Utf8JsonReader</code> now skips runs of insignificant whitespace with <code>IndexOfAnyExcept</code> instead of a byte-at-a-time scan, which matters if anything upstream of you produces indented JSON, 7.418 to 5.945 microseconds in the source benchmark for a moderately sized indented document.</p>
 
 
 
 
-<h3 id="scheduling-and-connection-overhead-under-load"><a href="/posts/dotnet-11-performance-ai-services/#scheduling-and-connection-overhead-under-load" title="Scheduling and Connection Overhead Under Load">Scheduling and Connection Overhead Under Load</a></h3>
+<h3 id="scheduling-and-connection-overhead-under-load"><a href="https://daily-devops.net/posts/dotnet-11-performance-ai-services/#scheduling-and-connection-overhead-under-load" title="Scheduling and Connection Overhead Under Load">Scheduling and Connection Overhead Under Load</a></h3>
 <p>Two more changes address concurrency machinery directly. .NET 11 reduces the scheduling overhead the thread pool pays around small work items: fewer memory fences and shared-state updates, batched check-ins with the thread-pool controller instead of a check-in per item, and workers requested only when the queue actually needs one. The source does not publish a benchmark number for this, so take it as a qualitative improvement, but the shape of the change (less coordination overhead per queued item) is exactly what a gateway dispatching a high volume of short-lived continuations benefits from, and I would treat that as a plausible, not proven, contributor to lower CPU overhead under load. And on Windows, the per-socket cache of async function pointers, keyed by address family, socket type, and protocol, used to be a small list behind a single lock; every socket&rsquo;s first asynchronous operation, including a read-only cache hit, went through that lock. .NET 11 replaces it with a copy-on-write array: reads take a lock-free snapshot, and only a genuine cache miss (rare, since the set of address-family and protocol combinations is small) takes the lock to publish an updated array. That is a narrow fix, but it is precisely the kind of contention that shows up as a latency spike during a burst of new connections, which is a realistic pattern for a gateway that scales out or reconnects a pool of upstream sockets under load.</p>
 <p>One item worth being precise about, because it is easy to over-read: .NET 11 also adds an opt-in Happy-Eyeballs-style connection strategy on the static <code>Socket.ConnectAsync</code> overload that takes a <code>ConnectAlgorithm</code>. This is not multi-endpoint or multi-region failover. It solves a narrower problem: a single hostname that resolves to both IPv4 and IPv6 addresses, where the existing behavior tries addresses strictly in sequence and can stall behind a slow-to-fail IPv6 route before falling back to IPv4. <code>ConnectAlgorithm.Parallel</code> races the address families concurrently and keeps the first one that connects. It is genuinely useful on dual-stack networks, but it lives on a low-level <code>SocketAsyncEventArgs</code> API, not on <code>HttpClient</code> or <code>SocketsHttpHandler</code>, so you do not get it by retargeting a service that talks to its model endpoint over <code>HttpClient</code>. If you have custom socket-level connection code in front of a self-hosted inference cluster, it is worth knowing about; if your gateway calls out through <code>HttpClient</code> like the overwhelming majority do, this one does not apply to you yet.</p>
 
 
 
 
-<h2 id="what-i-would-actually-do-with-this"><a href="/posts/dotnet-11-performance-ai-services/#what-i-would-actually-do-with-this" title="What I Would Actually Do With This">What I Would Actually Do With This</a></h2>
+<h2 id="what-i-would-actually-do-with-this"><a href="https://daily-devops.net/posts/dotnet-11-performance-ai-services/#what-i-would-actually-do-with-this" title="What I Would Actually Do With This">What I Would Actually Do With This</a></h2>
 <p>Here is the RCDA framing, because &ldquo;upgrade immediately&rdquo; is not a recommendation, it is an opinion pretending to be one.</p>
 <p>.NET 11 is an STS release, two years of support, not the migration target for a risk-averse production system that is happy on .NET 10 or 8. But if you operate an inference gateway, an embedding pipeline, or any high-concurrency service in front of an AI model, four things change the calculus:</p>
 <ul>
@@ -166,13 +166,13 @@
 
 
 
-<h2 id="the-fatal-pattern-credential-sprawl-in-azure"><a href="/posts/managed-identity-rbac-azure-resources/#the-fatal-pattern-credential-sprawl-in-azure" title="The Fatal Pattern: Credential Sprawl in Azure">The Fatal Pattern: Credential Sprawl in Azure</a></h2>
+<h2 id="the-fatal-pattern-credential-sprawl-in-azure"><a href="https://daily-devops.net/posts/managed-identity-rbac-azure-resources/#the-fatal-pattern-credential-sprawl-in-azure" title="The Fatal Pattern: Credential Sprawl in Azure">The Fatal Pattern: Credential Sprawl in Azure</a></h2>
 <p>Before we examine the correct implementation, let&rsquo;s be explicit about what we&rsquo;re trying to eliminate. These patterns appear in production systems daily, each representing a potential breach vector.</p>
 
 
 
 
-<h3 id="service-principal-credentials-in-configuration"><a href="/posts/managed-identity-rbac-azure-resources/#service-principal-credentials-in-configuration" title="Service Principal Credentials in Configuration">Service Principal Credentials in Configuration</a></h3>
+<h3 id="service-principal-credentials-in-configuration"><a href="https://daily-devops.net/posts/managed-identity-rbac-azure-resources/#service-principal-credentials-in-configuration" title="Service Principal Credentials in Configuration">Service Principal Credentials in Configuration</a></h3>
 <div class="highlight"><pre tabindex="0" class="chroma"><code class="language-json" data-lang="json"><span class="line"><span class="cl"><span class="c1">// Fatal: Service Principal credentials in appsettings.json
 </span></span></span><span class="line"><span class="cl"><span class="p">{</span>
 </span></span><span class="line"><span class="cl">  <span class="nt">&#34;AzureAd&#34;</span><span class="p">:</span> <span class="p">{</span>
@@ -190,7 +190,7 @@
 
 
 
-<h3 id="storage-account-access-keys-in-code"><a href="/posts/managed-identity-rbac-azure-resources/#storage-account-access-keys-in-code" title="Storage Account Access Keys in Code">Storage Account Access Keys in Code</a></h3>
+<h3 id="storage-account-access-keys-in-code"><a href="https://daily-devops.net/posts/managed-identity-rbac-azure-resources/#storage-account-access-keys-in-code" title="Storage Account Access Keys in Code">Storage Account Access Keys in Code</a></h3>
 <div class="highlight"><pre tabindex="0" class="chroma"><code class="language-csharp" data-lang="csharp"><span class="line"><span class="cl"><span class="c1">// Fatal: Hardcoded storage credentials</span>
 </span></span><span class="line"><span class="cl"><span class="kd">public</span> <span class="k">class</span> <span class="nc">DocumentService</span>
 </span></span><span class="line"><span class="cl"><span class="p">{</span>
@@ -210,7 +210,7 @@
 
 
 
-<h3 id="sql-connection-strings-with-passwords"><a href="/posts/managed-identity-rbac-azure-resources/#sql-connection-strings-with-passwords" title="SQL Connection Strings with Passwords">SQL Connection Strings with Passwords</a></h3>
+<h3 id="sql-connection-strings-with-passwords"><a href="https://daily-devops.net/posts/managed-identity-rbac-azure-resources/#sql-connection-strings-with-passwords" title="SQL Connection Strings with Passwords">SQL Connection Strings with Passwords</a></h3>
 <div class="highlight"><pre tabindex="0" class="chroma"><code class="language-csharp" data-lang="csharp"><span class="line"><span class="cl"><span class="c1">// Fatal: SQL credentials in connection string</span>
 </span></span><span class="line"><span class="cl"><span class="n">optionsBuilder</span><span class="p">.</span><span class="n">UseSqlServer</span><span class="p">(</span>
 </span></span><span class="line"><span class="cl">    <span class="s">&#34;Server=tcp:myserver.database.windows.net;Database=mydb;&#34;</span> <span class="p">+</span>
@@ -220,14 +220,14 @@
 
 
 
-<h2 id="the-correct-pattern-managed-identity-and-rbac"><a href="/posts/managed-identity-rbac-azure-resources/#the-correct-pattern-managed-identity-and-rbac" title="The Correct Pattern: Managed Identity and RBAC">The Correct Pattern: Managed Identity and RBAC</a></h2>
+<h2 id="the-correct-pattern-managed-identity-and-rbac"><a href="https://daily-devops.net/posts/managed-identity-rbac-azure-resources/#the-correct-pattern-managed-identity-and-rbac" title="The Correct Pattern: Managed Identity and RBAC">The Correct Pattern: Managed Identity and RBAC</a></h2>
 <p>Azure Managed Identity eliminates credentials from application code by leveraging Azure AD&rsquo;s OAuth 2.0 implementation. The Azure platform manages the credential lifecycle, token acquisition, and rotation automatically.</p>
 <p>Here&rsquo;s the key insight that changes everything: instead of your application proving identity by presenting a secret (which can be stolen), Azure proves your application&rsquo;s identity through platform-level cryptographic attestation. The token never leaves Azure&rsquo;s infrastructure. There&rsquo;s nothing to leak because there&rsquo;s nothing stored in your code.</p>
 
 
 
 
-<h3 id="system-assigned-managed-identity"><a href="/posts/managed-identity-rbac-azure-resources/#system-assigned-managed-identity" title="System-Assigned Managed Identity">System-Assigned Managed Identity</a></h3>
+<h3 id="system-assigned-managed-identity"><a href="https://daily-devops.net/posts/managed-identity-rbac-azure-resources/#system-assigned-managed-identity" title="System-Assigned Managed Identity">System-Assigned Managed Identity</a></h3>
 <p>The simplest pattern uses a system-assigned Managed Identity, which creates a service principal tied to a specific Azure resource&rsquo;s lifecycle.</p>
 <div class="highlight"><pre tabindex="0" class="chroma"><code class="language-bicep" data-lang="bicep"><span class="line"><span class="cl"><span class="c1">// App Service with system-assigned Managed Identity</span><span class="w">
 </span></span></span><span class="line"><span class="cl"><span class="kd">resource</span><span class="w"> </span><span class="nv">appService</span><span class="w"> </span><span class="s">&#39;Microsoft.Web/sites@2022-09-01&#39;</span><span class="w"> </span><span class="p">=</span><span class="w"> </span><span class="p">{</span><span class="w">
@@ -262,7 +262,7 @@
 
 
 
-<h3 id="net-application-using-defaultazurecredential"><a href="/posts/managed-identity-rbac-azure-resources/#net-application-using-defaultazurecredential" title=".NET Application Using DefaultAzureCredential">.NET Application Using DefaultAzureCredential</a></h3>
+<h3 id="net-application-using-defaultazurecredential"><a href="https://daily-devops.net/posts/managed-identity-rbac-azure-resources/#net-application-using-defaultazurecredential" title=".NET Application Using DefaultAzureCredential">.NET Application Using DefaultAzureCredential</a></h3>
 <p>The Azure SDK for .NET provides <code>DefaultAzureCredential</code>, which implements a credential chain that works across local development and production environments without code changes.</p>
 <div class="highlight"><pre tabindex="0" class="chroma"><code class="language-csharp" data-lang="csharp"><span class="line"><span class="cl"><span class="k">using</span> <span class="nn">Azure.Identity</span><span class="p">;</span>
 </span></span><span class="line"><span class="cl"><span class="k">using</span> <span class="nn">Azure.Storage.Blobs</span><span class="p">;</span>
@@ -309,7 +309,7 @@
 
 
 
-<h2 id="local-development-without-credential-management"><a href="/posts/managed-identity-rbac-azure-resources/#local-development-without-credential-management" title="Local Development Without Credential Management">Local Development Without Credential Management</a></h2>
+<h2 id="local-development-without-credential-management"><a href="https://daily-devops.net/posts/managed-identity-rbac-azure-resources/#local-development-without-credential-management" title="Local Development Without Credential Management">Local Development Without Credential Management</a></h2>
 <p>One of <code>DefaultAzureCredential</code>&rsquo;s significant advantages is enabling developers to work with Azure resources locally without managing credentials in configuration files.</p>
 <p><strong>Development workflow</strong>:</p>
 <ol>
@@ -323,7 +323,7 @@
 
 
 
-<h2 id="sql-database-configuration"><a href="/posts/managed-identity-rbac-azure-resources/#sql-database-configuration" title="SQL Database Configuration">SQL Database Configuration</a></h2>
+<h2 id="sql-database-configuration"><a href="https://daily-devops.net/posts/managed-identity-rbac-azure-resources/#sql-database-configuration" title="SQL Database Configuration">SQL Database Configuration</a></h2>
 <p>Azure SQL requires additional configuration to enable Managed Identity authentication:</p>
 <div class="highlight"><pre tabindex="0" class="chroma"><code class="language-sql" data-lang="sql"><span class="line"><span class="cl"><span class="c1">-- Execute as Azure AD admin on the database
 </span></span></span><span class="line"><span class="cl"><span class="k">CREATE</span><span class="w"> </span><span class="k">USER</span><span class="w"> </span><span class="p">[</span><span class="n">app</span><span class="o">-</span><span class="n">service</span><span class="o">-</span><span class="n">name</span><span class="p">]</span><span class="w"> </span><span class="k">FROM</span><span class="w"> </span><span class="k">EXTERNAL</span><span class="w"> </span><span class="n">PROVIDER</span><span class="p">;</span><span class="w">
@@ -334,7 +334,7 @@
 
 
 
-<h2 id="the-migration-path"><a href="/posts/managed-identity-rbac-azure-resources/#the-migration-path" title="The Migration Path">The Migration Path</a></h2>
+<h2 id="the-migration-path"><a href="https://daily-devops.net/posts/managed-identity-rbac-azure-resources/#the-migration-path" title="The Migration Path">The Migration Path</a></h2>
 <p>If you&rsquo;re starting with the fatal patterns shown earlier, here&rsquo;s a pragmatic migration path:</p>
 <p><strong>Phase 1 - Key Vault Migration</strong> (Days):
 Move existing credentials to Azure Key Vault, access Key Vault using Managed Identity. This eliminates credentials from code without changing application authentication logic.</p>
@@ -349,7 +349,7 @@ Replace built-in roles with custom role definitions scoped to minimum necessary 
 
 
 
-<h2 id="the-objections-and-why-they-dont-hold-up"><a href="/posts/managed-identity-rbac-azure-resources/#the-objections-and-why-they-dont-hold-up" title="The Objections (And Why They Don&rsquo;t Hold Up)">The Objections (And Why They Don&rsquo;t Hold Up)</a></h2>
+<h2 id="the-objections-and-why-they-dont-hold-up"><a href="https://daily-devops.net/posts/managed-identity-rbac-azure-resources/#the-objections-and-why-they-dont-hold-up" title="The Objections (And Why They Don&rsquo;t Hold Up)">The Objections (And Why They Don&rsquo;t Hold Up)</a></h2>
 <p>I&rsquo;ve implemented this pattern across multiple Azure environments, and the resistance is predictable.</p>
 <p><strong>&ldquo;How do we rotate credentials now?&rdquo;</strong> You don&rsquo;t. Azure manages the credential lifecycle. The operational burden decreases while security posture improves.</p>
 <p><strong>&ldquo;But what about local development?&rdquo;</strong> Solved. Azure CLI authentication. Same code, different credential provider. Developers use their individual accounts, maintaining proper audit trails.</p>
@@ -360,7 +360,7 @@ Replace built-in roles with custom role definitions scoped to minimum necessary 
 
 
 
-<h2 id="conclusion"><a href="/posts/managed-identity-rbac-azure-resources/#conclusion" title="Conclusion">Conclusion</a></h2>
+<h2 id="conclusion"><a href="https://daily-devops.net/posts/managed-identity-rbac-azure-resources/#conclusion" title="Conclusion">Conclusion</a></h2>
 <p>The patterns shown here work in production systems today, handling millions of requests without a single credential in code or configuration. That&rsquo;s not compliance theater. That&rsquo;s fundamental security architecture that makes credential leakage technically impossible for Azure resource authentication.</p>
 <p>Credentials are hazardous material. Treat them accordingly: contained, time-limited, and scoped to minimum necessary permissions. Or better yet, eliminate them entirely with Managed Identity.</p>
 <p>Your future self (and your security team) will thank you.</p>
@@ -393,7 +393,7 @@ Replace built-in roles with custom role definitions scoped to minimum necessary 
 
 
 
-<h2 id="the-historical-disconnect-standards-as-theater"><a href="/posts/iso-standards-intro-dotnet-developers/#the-historical-disconnect-standards-as-theater" title="The Historical Disconnect: Standards as Theater">The Historical Disconnect: Standards as Theater</a></h2>
+<h2 id="the-historical-disconnect-standards-as-theater"><a href="https://daily-devops.net/posts/iso-standards-intro-dotnet-developers/#the-historical-disconnect-standards-as-theater" title="The Historical Disconnect: Standards as Theater">The Historical Disconnect: Standards as Theater</a></h2>
 <p>Ten years ago, ISO/IEC 27001 compliance typically meant this: your company hired consultants, documented processes, implemented policies, passed an audit, and displayed a certification badge. Developers rarely saw any of this. Security was handled by a separate team. Infrastructure lived in a data center managed by operations. Compliance was someone else&rsquo;s problem.</p>
 <p>This created what I call &ldquo;compliance theater&rdquo;—the appearance of security without meaningful engineering impact. Everyone clapped when the ISO certificate arrived, then went back to hardcoding production passwords in appsettings.json. ISO standards became associated with bureaucracy rather than real protection. Developers learned to ignore them because they seemed disconnected from actual technical work.</p>
 <p>That model made sense when developers didn&rsquo;t control infrastructure, didn&rsquo;t deploy to production, and didn&rsquo;t make decisions about data storage, encryption, or access control. But cloud-native development changed all of that.</p>
@@ -401,7 +401,7 @@ Replace built-in roles with custom role definitions scoped to minimum necessary 
 
 
 
-<h2 id="what-changed-the-cloud-native-reality"><a href="/posts/iso-standards-intro-dotnet-developers/#what-changed-the-cloud-native-reality" title="What Changed: The Cloud-Native Reality">What Changed: The Cloud-Native Reality</a></h2>
+<h2 id="what-changed-the-cloud-native-reality"><a href="https://daily-devops.net/posts/iso-standards-intro-dotnet-developers/#what-changed-the-cloud-native-reality" title="What Changed: The Cloud-Native Reality">What Changed: The Cloud-Native Reality</a></h2>
 <p>Cloud-native .NET development on Azure broke this model completely. Now <em>you</em> define infrastructure. <em>You</em> control secrets. <em>You</em> decide encryption. Now developers:</p>
 <ul>
 <li><strong>Define infrastructure</strong> through Bicep, Terraform, or ARM templates</li>
@@ -417,13 +417,13 @@ Replace built-in roles with custom role definitions scoped to minimum necessary 
 
 
 
-<h2 id="the-pattern-i-keep-seeing"><a href="/posts/iso-standards-intro-dotnet-developers/#the-pattern-i-keep-seeing" title="The Pattern I Keep Seeing">The Pattern I Keep Seeing</a></h2>
+<h2 id="the-pattern-i-keep-seeing"><a href="https://daily-devops.net/posts/iso-standards-intro-dotnet-developers/#the-pattern-i-keep-seeing" title="The Pattern I Keep Seeing">The Pattern I Keep Seeing</a></h2>
 <p>Three weeks ago, I reviewed a production API processing financial transactions. No authentication. Connection string hardcoded in Program.cs. Credit card numbers logged to Application Insights. When I asked about ISO compliance, the team pointed to their certificate. That disconnect—between the certificate on the wall and the code in production—hasn&rsquo;t gone away. It&rsquo;s just gotten more dangerous.</p>
 
 
 
 
-<h3 id="the-anti-pattern-code"><a href="/posts/iso-standards-intro-dotnet-developers/#the-anti-pattern-code" title="The Anti-Pattern Code">The Anti-Pattern Code</a></h3>
+<h3 id="the-anti-pattern-code"><a href="https://daily-devops.net/posts/iso-standards-intro-dotnet-developers/#the-anti-pattern-code" title="The Anti-Pattern Code">The Anti-Pattern Code</a></h3>
 <p>Here&rsquo;s what I see constantly in real codebases—well-intentioned .NET APIs built without considering ISO requirements:</p>
 <div class="highlight"><pre tabindex="0" class="chroma"><code class="language-csharp" data-lang="csharp"><span class="line"><span class="cl"><span class="c1">// Program.cs</span>
 </span></span><span class="line"><span class="cl"><span class="kt">var</span> <span class="n">builder</span> <span class="p">=</span> <span class="n">WebApplication</span><span class="p">.</span><span class="n">CreateBuilder</span><span class="p">(</span><span class="n">args</span><span class="p">);</span>
@@ -457,7 +457,7 @@ Replace built-in roles with custom role definitions scoped to minimum necessary 
 
 
 
-<h3 id="whats-wrong-here"><a href="/posts/iso-standards-intro-dotnet-developers/#whats-wrong-here" title="What&rsquo;s Wrong Here">What&rsquo;s Wrong Here</a></h3>
+<h3 id="whats-wrong-here"><a href="https://daily-devops.net/posts/iso-standards-intro-dotnet-developers/#whats-wrong-here" title="What&rsquo;s Wrong Here">What&rsquo;s Wrong Here</a></h3>
 <p>This code compiles. It runs. It might work in production for months. But it violates three fundamental security principles:</p>
 <p><strong>Hardcoded secrets</strong>: Database credentials in source code. Anyone with repository access has production database access.</p>
 <p><strong>No authentication</strong>: Anyone on the internet can call this API. No identity verification before processing transactions.</p>
@@ -467,7 +467,7 @@ Replace built-in roles with custom role definitions scoped to minimum necessary 
 
 
 
-<h2 id="what-compliant-code-actually-looks-like"><a href="/posts/iso-standards-intro-dotnet-developers/#what-compliant-code-actually-looks-like" title="What Compliant Code Actually Looks Like">What Compliant Code Actually Looks Like</a></h2>
+<h2 id="what-compliant-code-actually-looks-like"><a href="https://daily-devops.net/posts/iso-standards-intro-dotnet-developers/#what-compliant-code-actually-looks-like" title="What Compliant Code Actually Looks Like">What Compliant Code Actually Looks Like</a></h2>
 <p>Here&rsquo;s the same functionality, but built with security standards directly into the architecture:</p>
 <div class="highlight"><pre tabindex="0" class="chroma"><code class="language-csharp" data-lang="csharp"><span class="line"><span class="cl"><span class="c1">// Program.cs</span>
 </span></span><span class="line"><span class="cl"><span class="kt">var</span> <span class="n">builder</span> <span class="p">=</span> <span class="n">WebApplication</span><span class="p">.</span><span class="n">CreateBuilder</span><span class="p">(</span><span class="n">args</span><span class="p">);</span>
@@ -512,7 +512,7 @@ Replace built-in roles with custom role definitions scoped to minimum necessary 
 
 
 
-<h3 id="what-changed"><a href="/posts/iso-standards-intro-dotnet-developers/#what-changed" title="What Changed">What Changed</a></h3>
+<h3 id="what-changed"><a href="https://daily-devops.net/posts/iso-standards-intro-dotnet-developers/#what-changed" title="What Changed">What Changed</a></h3>
 <p><strong>Key Vault for secrets</strong>: Credentials never exist in source code. Azure AD controls who can access them.</p>
 <p><strong>Azure AD authentication</strong>: <code>[Authorize]</code> attribute requires valid JWT tokens. Every request is identified and auditable.</p>
 <p><strong>Structured logging</strong>: Use identifiers, not personal data. No email addresses or credit card numbers in logs.</p>
@@ -522,7 +522,7 @@ Replace built-in roles with custom role definitions scoped to minimum necessary 
 
 
 
-<h2 id="how-iso-standards-map-to-code-decisions"><a href="/posts/iso-standards-intro-dotnet-developers/#how-iso-standards-map-to-code-decisions" title="How ISO Standards Map to Code Decisions">How ISO Standards Map to Code Decisions</a></h2>
+<h2 id="how-iso-standards-map-to-code-decisions"><a href="https://daily-devops.net/posts/iso-standards-intro-dotnet-developers/#how-iso-standards-map-to-code-decisions" title="How ISO Standards Map to Code Decisions">How ISO Standards Map to Code Decisions</a></h2>
 <p>ISO/IEC 27001, 27017, and 27701 aren&rsquo;t separate concerns from your daily development work. Every architectural decision you make either implements or violates specific requirements:</p>
 <ul>
 <li><strong>Where you store secrets</strong> → Key Vault vs. hardcoding</li>
@@ -537,12 +537,12 @@ Replace built-in roles with custom role definitions scoped to minimum necessary 
 
 
 
-<h2 id="the-shared-responsibility-model-why-this-matters-now"><a href="/posts/iso-standards-intro-dotnet-developers/#the-shared-responsibility-model-why-this-matters-now" title="The Shared Responsibility Model: Why This Matters Now">The Shared Responsibility Model: Why This Matters Now</a></h2>
+<h2 id="the-shared-responsibility-model-why-this-matters-now"><a href="https://daily-devops.net/posts/iso-standards-intro-dotnet-developers/#the-shared-responsibility-model-why-this-matters-now" title="The Shared Responsibility Model: Why This Matters Now">The Shared Responsibility Model: Why This Matters Now</a></h2>
 
 
 
 
-<h3 id="what-microsoft-handles-vs-what-you-handle"><a href="/posts/iso-standards-intro-dotnet-developers/#what-microsoft-handles-vs-what-you-handle" title="What Microsoft Handles vs. What You Handle">What Microsoft Handles vs. What You Handle</a></h3>
+<h3 id="what-microsoft-handles-vs-what-you-handle"><a href="https://daily-devops.net/posts/iso-standards-intro-dotnet-developers/#what-microsoft-handles-vs-what-you-handle" title="What Microsoft Handles vs. What You Handle">What Microsoft Handles vs. What You Handle</a></h3>
 <p>Microsoft&rsquo;s <a href="https://learn.microsoft.com/en-us/azure/security/fundamentals/shared-responsibility" target="_blank" rel="noopener external noreferrer">shared responsibility model</a> fundamentally changed who is responsible for implementing ISO controls. In traditional on-premises infrastructure, your organization controlled everything—physical security, network security, operating systems, applications, data.</p>
 <p>In Azure, Microsoft handles:</p>
 <ul>
@@ -565,12 +565,12 @@ Replace built-in roles with custom role definitions scoped to minimum necessary 
 
 
 
-<h2 id="the-three-standards-what-you-need-to-know"><a href="/posts/iso-standards-intro-dotnet-developers/#the-three-standards-what-you-need-to-know" title="The Three Standards: What You Need to Know">The Three Standards: What You Need to Know</a></h2>
+<h2 id="the-three-standards-what-you-need-to-know"><a href="https://daily-devops.net/posts/iso-standards-intro-dotnet-developers/#the-three-standards-what-you-need-to-know" title="The Three Standards: What You Need to Know">The Three Standards: What You Need to Know</a></h2>
 
 
 
 
-<h3 id="isoiec-27001-information-security-management"><a href="/posts/iso-standards-intro-dotnet-developers/#isoiec-27001-information-security-management" title="ISO/IEC 27001: Information Security Management">ISO/IEC 27001: Information Security Management</a></h3>
+<h3 id="isoiec-27001-information-security-management"><a href="https://daily-devops.net/posts/iso-standards-intro-dotnet-developers/#isoiec-27001-information-security-management" title="ISO/IEC 27001: Information Security Management">ISO/IEC 27001: Information Security Management</a></h3>
 <p>This is the foundation—how organizations protect information. It defines 114 controls across 14 categories. The ones that affect your daily code:</p>
 <ul>
 <li><strong>A.9 (Access Control):</strong> Who can access your systems and data</li>
@@ -583,7 +583,7 @@ Replace built-in roles with custom role definitions scoped to minimum necessary 
 
 
 
-<h3 id="isoiec-27017-cloud-specific-security-controls"><a href="/posts/iso-standards-intro-dotnet-developers/#isoiec-27017-cloud-specific-security-controls" title="ISO/IEC 27017: Cloud-Specific Security Controls">ISO/IEC 27017: Cloud-Specific Security Controls</a></h3>
+<h3 id="isoiec-27017-cloud-specific-security-controls"><a href="https://daily-devops.net/posts/iso-standards-intro-dotnet-developers/#isoiec-27017-cloud-specific-security-controls" title="ISO/IEC 27017: Cloud-Specific Security Controls">ISO/IEC 27017: Cloud-Specific Security Controls</a></h3>
 <p>This extends 27001 with cloud-specific guidance. It adds controls that didn&rsquo;t exist in traditional infrastructure:</p>
 <ul>
 <li><strong>Shared responsibility model:</strong> Clarity on who manages what</li>
@@ -596,7 +596,7 @@ Replace built-in roles with custom role definitions scoped to minimum necessary 
 
 
 
-<h3 id="isoiec-27701-privacy-information-management"><a href="/posts/iso-standards-intro-dotnet-developers/#isoiec-27701-privacy-information-management" title="ISO/IEC 27701: Privacy Information Management">ISO/IEC 27701: Privacy Information Management</a></h3>
+<h3 id="isoiec-27701-privacy-information-management"><a href="https://daily-devops.net/posts/iso-standards-intro-dotnet-developers/#isoiec-27701-privacy-information-management" title="ISO/IEC 27701: Privacy Information Management">ISO/IEC 27701: Privacy Information Management</a></h3>
 <p>This extends 27001 with privacy-specific requirements that map directly to GDPR, CCPA, and other privacy regulations:</p>
 <ul>
 <li><strong>Data minimization:</strong> Collect only what you need</li>
@@ -610,7 +610,7 @@ Replace built-in roles with custom role definitions scoped to minimum necessary 
 
 
 
-<h2 id="where-to-start"><a href="/posts/iso-standards-intro-dotnet-developers/#where-to-start" title="Where to Start">Where to Start</a></h2>
+<h2 id="where-to-start"><a href="https://daily-devops.net/posts/iso-standards-intro-dotnet-developers/#where-to-start" title="Where to Start">Where to Start</a></h2>
 <p>If you&rsquo;re recognizing these patterns in your codebase, here&rsquo;s what to do first:</p>
 <p><strong>Step 1: Audit Your Secrets (1-2 hours)</strong></p>
 <p>Search your codebase for hardcoded credentials:</p>
@@ -639,7 +639,7 @@ Replace built-in roles with custom role definitions scoped to minimum necessary 
 
 
 
-<h2 id="standards-as-engineering-not-paperwork"><a href="/posts/iso-standards-intro-dotnet-developers/#standards-as-engineering-not-paperwork" title="Standards as Engineering, Not Paperwork">Standards as Engineering, Not Paperwork</a></h2>
+<h2 id="standards-as-engineering-not-paperwork"><a href="https://daily-devops.net/posts/iso-standards-intro-dotnet-developers/#standards-as-engineering-not-paperwork" title="Standards as Engineering, Not Paperwork">Standards as Engineering, Not Paperwork</a></h2>
 <p>The disconnect between ISO certifications and actual code made sense in a different era. But in cloud-native .NET development, standards and code merged. Every technical decision you make—where you store secrets, how you authenticate, what you log—either aligns with these standards or violates them.</p>
 <p>You&rsquo;re making these choices anyway. The standards just give you a framework for making better ones.</p>
 <p>This isn&rsquo;t about satisfying auditors. It&rsquo;s about building systems that actually protect customer data and survive real threats. The code in this article isn&rsquo;t &ldquo;compliance code&rdquo;—it&rsquo;s just better code.</p>
@@ -673,7 +673,7 @@ Replace built-in roles with custom role definitions scoped to minimum necessary 
 
 
 
-<h2 id="kubernetes-in-the-net-reality"><a href="/posts/kubernetes-not-platform-strategy/#kubernetes-in-the-net-reality" title="Kubernetes in the .NET Reality">Kubernetes in the .NET Reality</a></h2>
+<h2 id="kubernetes-in-the-net-reality"><a href="https://daily-devops.net/posts/kubernetes-not-platform-strategy/#kubernetes-in-the-net-reality" title="Kubernetes in the .NET Reality">Kubernetes in the .NET Reality</a></h2>
 <p>Kubernetes clusters rarely host a single, clean workload type in practice. They become convergence points: ASP.NET Core APIs, background workers, event-driven processors, migrated Windows Services, and platform components all sharing infrastructure. I&rsquo;ve inherited clusters running everything from modern microservices to decade-old .NET Framework services wrapped in Windows containers, all competing for the same resources.</p>
 <p>For stateless, Linux-based ASP.NET Core services, Kubernetes is genuinely strong. Deployments are predictable. Rollouts are controlled. Health checks integrate cleanly. You implement a simple health endpoint:</p>
 <div class="highlight"><pre tabindex="0" class="chroma"><code class="language-csharp" data-lang="csharp"><span class="line"><span class="cl"><span class="kt">var</span> <span class="n">builder</span> <span class="p">=</span> <span class="n">WebApplication</span><span class="p">.</span><span class="n">CreateBuilder</span><span class="p">(</span><span class="n">args</span><span class="p">);</span>
@@ -689,7 +689,7 @@ Replace built-in roles with custom role definitions scoped to minimum necessary 
 
 
 
-<h2 id="governance-structure-without-enforcement"><a href="/posts/kubernetes-not-platform-strategy/#governance-structure-without-enforcement" title="Governance: Structure Without Enforcement">Governance: Structure Without Enforcement</a></h2>
+<h2 id="governance-structure-without-enforcement"><a href="https://daily-devops.net/posts/kubernetes-not-platform-strategy/#governance-structure-without-enforcement" title="Governance: Structure Without Enforcement">Governance: Structure Without Enforcement</a></h2>
 <p>Kubernetes offers namespaces, labels, and RBAC. These are primitives, not governance. Real enterprise governance requires enforceable policy, auditability, cost attribution, and environmental separation. In Azure-centric environments, these concerns traditionally live at the subscription, management group, and Azure Policy layer, where they&rsquo;re auditable, mandatory, and enforced at the platform level.</p>
 <p>Introducing Kubernetes adds a second governance plane. Without deliberate policy enforcement, clusters drift. I&rsquo;ve seen production and experimental workloads coexist in the same cluster because namespace isolation felt sufficient. It wasn&rsquo;t. Cost attribution becomes opaque. Who actually paid for that node pool? Which business unit owns this? When incidents happen, these questions waste critical time.</p>
 <p>In one organization, we discovered experimental ML workloads running on production infrastructure because someone had <code>kubectl</code> access and &ldquo;just needed to test something quickly.&rdquo; The namespace separation existed. The policy enforcement didn&rsquo;t.</p>
@@ -698,7 +698,7 @@ Replace built-in roles with custom role definitions scoped to minimum necessary 
 
 
 
-<h2 id="identity-kubernetes-stops-where-entra-id-starts"><a href="/posts/kubernetes-not-platform-strategy/#identity-kubernetes-stops-where-entra-id-starts" title="Identity: Kubernetes Stops Where Entra ID Starts">Identity: Kubernetes Stops Where Entra ID Starts</a></h2>
+<h2 id="identity-kubernetes-stops-where-entra-id-starts"><a href="https://daily-devops.net/posts/kubernetes-not-platform-strategy/#identity-kubernetes-stops-where-entra-id-starts" title="Identity: Kubernetes Stops Where Entra ID Starts">Identity: Kubernetes Stops Where Entra ID Starts</a></h2>
 <p>.NET applications rely on Entra ID (formerly Azure AD) for authentication, authorization, managed identities, and conditional access. Kubernetes has no native concept of enterprise identity. It doesn&rsquo;t integrate with Entra ID&rsquo;s policy layer, conditional access rules, or compliance tracking. This isn&rsquo;t a limitation; it&rsquo;s architectural reality.</p>
 <p>Kubernetes RBAC governs access to cluster resources: who can deploy pods, create services, read secrets. But application identity—the identity your code runs under, the services it authenticates to, the permissions it holds—that&rsquo;s entirely separate. Kubernetes facilitates the technical handshake (workload identity token exchange), but the authority making identity decisions lives outside the cluster in Entra ID. Your application integrates with Entra ID directly, not through Kubernetes.</p>
 <p>This boundary is invisible until you&rsquo;re three months into production and security asks about conditional access policies, device compliance rules, or audit trails. Kubernetes doesn&rsquo;t track any of that. It can&rsquo;t. The identity system is external, and Kubernetes merely provides the plumbing to connect to it.</p>
@@ -707,7 +707,7 @@ Replace built-in roles with custom role definitions scoped to minimum necessary 
 
 
 
-<h2 id="networking-where-kubernetes-abstraction-fails-first"><a href="/posts/kubernetes-not-platform-strategy/#networking-where-kubernetes-abstraction-fails-first" title="Networking: Where Kubernetes Abstraction Fails First">Networking: Where Kubernetes Abstraction Fails First</a></h2>
+<h2 id="networking-where-kubernetes-abstraction-fails-first"><a href="https://daily-devops.net/posts/kubernetes-not-platform-strategy/#networking-where-kubernetes-abstraction-fails-first" title="Networking: Where Kubernetes Abstraction Fails First">Networking: Where Kubernetes Abstraction Fails First</a></h2>
 <p>Networking is where Kubernetes myths collapse fastest. I&rsquo;ve seen the most preventable production incidents here. Kubernetes introduces its own networking model, but it doesn&rsquo;t replace enterprise networking. It operates <strong>inside</strong> it. This distinction matters when things go wrong.</p>
 <p>In Azure-based architectures, your first line of defense exists outside the cluster:</p>
 <ul>
@@ -723,28 +723,28 @@ Replace built-in roles with custom role definitions scoped to minimum necessary 
 
 
 
-<h3 id="azure-cni-and-ip-exhaustion"><a href="/posts/kubernetes-not-platform-strategy/#azure-cni-and-ip-exhaustion" title="Azure CNI and IP Exhaustion">Azure CNI and IP Exhaustion</a></h3>
+<h3 id="azure-cni-and-ip-exhaustion"><a href="https://daily-devops.net/posts/kubernetes-not-platform-strategy/#azure-cni-and-ip-exhaustion" title="Azure CNI and IP Exhaustion">Azure CNI and IP Exhaustion</a></h3>
 <p>With Azure CNI, every pod consumes a real IP address from your virtual network subnet. Scaling pods means scaling IP consumption linearly. Poor subnet sizing surfaces late—usually in production when teams suddenly can&rsquo;t scale further and the error message is cryptic. Kubernetes schedules pods until the network says no, then fails silently.</p>
 <p>This isn&rsquo;t a Kubernetes failure. It&rsquo;s a networking responsibility that Kubernetes exposes. I&rsquo;ve debugged this scenario more times than I&rsquo;d like to admit, always with the same root cause: network planning happened before anyone calculated peak pod counts under load.</p>
 
 
 
 
-<h3 id="east-west-traffic-and-lateral-movement"><a href="/posts/kubernetes-not-platform-strategy/#east-west-traffic-and-lateral-movement" title="East-West Traffic and Lateral Movement">East-West Traffic and Lateral Movement</a></h3>
+<h3 id="east-west-traffic-and-lateral-movement"><a href="https://daily-devops.net/posts/kubernetes-not-platform-strategy/#east-west-traffic-and-lateral-movement" title="East-West Traffic and Lateral Movement">East-West Traffic and Lateral Movement</a></h3>
 <p>Kubernetes networking is flat by default. Every pod can reach every other pod within the cluster. Network policies are optional and frequently incomplete. In organizations without dedicated platform teams, they&rsquo;re often absent entirely.</p>
 <p>For multi-service .NET systems, this makes lateral movement trivial once any single pod is compromised. An attacker who gains access to a frontend pod can immediately probe backend services, database connections, and internal APIs. Kubernetes provides the mechanism (network policies) but doesn&rsquo;t enforce discipline. I worked on an incident response where a compromised pod accessed 12 different internal services before we detected it. Network policies existed in the repository. They weren&rsquo;t applied.</p>
 
 
 
 
-<h3 id="egress-control"><a href="/posts/kubernetes-not-platform-strategy/#egress-control" title="Egress Control">Egress Control</a></h3>
+<h3 id="egress-control"><a href="https://daily-devops.net/posts/kubernetes-not-platform-strategy/#egress-control" title="Egress Control">Egress Control</a></h3>
 <p>Ingress gets constant attention: WAF rules, TLS certificates, rate limiting. Egress almost never does. By default, all pods can reach the internet: any destination, any port. In regulated environments, that&rsquo;s unacceptable. Egress control requires forced routing through Azure Firewall and explicit allow-listing of destinations.</p>
 <p>Kubernetes has no native concept of allowed destinations. You build this external to the cluster, then spend weeks troubleshooting why perfectly valid application calls fail because someone forgot to allow-list a critical API endpoint.</p>
 
 
 
 
-<h2 id="security-responsibility-is-concentrated-not-removed"><a href="/posts/kubernetes-not-platform-strategy/#security-responsibility-is-concentrated-not-removed" title="Security: Responsibility Is Concentrated, Not Removed">Security: Responsibility Is Concentrated, Not Removed</a></h2>
+<h2 id="security-responsibility-is-concentrated-not-removed"><a href="https://daily-devops.net/posts/kubernetes-not-platform-strategy/#security-responsibility-is-concentrated-not-removed" title="Security: Responsibility Is Concentrated, Not Removed">Security: Responsibility Is Concentrated, Not Removed</a></h2>
 <p>Kubernetes provides security mechanisms. Almost none are enabled by default. A .NET application on Azure App Service benefits from opinionated defaults: automatic image scanning, encrypted secrets, preconfigured network isolation, integrated runtime monitoring.</p>
 <p>In Kubernetes, every guarantee requires deliberate recreation:</p>
 <ul>
@@ -759,14 +759,14 @@ Replace built-in roles with custom role definitions scoped to minimum necessary 
 
 
 
-<h2 id="cicd-and-supply-chain-kubernetes-consumes-trust"><a href="/posts/kubernetes-not-platform-strategy/#cicd-and-supply-chain-kubernetes-consumes-trust" title="CI/CD and Supply Chain: Kubernetes Consumes Trust">CI/CD and Supply Chain: Kubernetes Consumes Trust</a></h2>
+<h2 id="cicd-and-supply-chain-kubernetes-consumes-trust"><a href="https://daily-devops.net/posts/kubernetes-not-platform-strategy/#cicd-and-supply-chain-kubernetes-consumes-trust" title="CI/CD and Supply Chain: Kubernetes Consumes Trust">CI/CD and Supply Chain: Kubernetes Consumes Trust</a></h2>
 <p>Kubernetes consumes artifacts. It doesn&rsquo;t produce trust. CI pipelines, artifact promotion, image immutability, and signing decisions all happen long before Kubernetes schedules a pod. A broken supply chain can&rsquo;t be repaired at runtime. If a malicious image makes it to your registry, Kubernetes will happily deploy it.</p>
 <p>I&rsquo;ve worked with a team who discovered their CI pipeline had been compromised for three weeks. Kubernetes deployed every malicious image perfectly—on schedule, with zero-downtime rolling updates. The orchestration worked flawlessly. The supply chain didn&rsquo;t. Kubernetes enforces desired state but doesn&rsquo;t validate how that state was produced. That validation is your responsibility in your build pipelines, artifact registries, and admission controllers.</p>
 
 
 
 
-<h2 id="observability-infrastructure-metrics-are-not-insight"><a href="/posts/kubernetes-not-platform-strategy/#observability-infrastructure-metrics-are-not-insight" title="Observability: Infrastructure Metrics Are Not Insight">Observability: Infrastructure Metrics Are Not Insight</a></h2>
+<h2 id="observability-infrastructure-metrics-are-not-insight"><a href="https://daily-devops.net/posts/kubernetes-not-platform-strategy/#observability-infrastructure-metrics-are-not-insight" title="Observability: Infrastructure Metrics Are Not Insight">Observability: Infrastructure Metrics Are Not Insight</a></h2>
 <p>Kubernetes emits metrics and logs: CPU usage per pod, memory consumption, network I/O. These describe platform health, not system behavior. .NET systems require application-level observability—distributed tracing across service boundaries, dependency tracking to external systems, structured logging with correlation IDs.</p>
 <div class="highlight"><pre tabindex="0" class="chroma"><code class="language-csharp" data-lang="csharp"><span class="line"><span class="cl"><span class="n">builder</span><span class="p">.</span><span class="n">Services</span><span class="p">.</span><span class="n">AddOpenTelemetry</span><span class="p">()</span>
 </span></span><span class="line"><span class="cl">    <span class="p">.</span><span class="n">WithTracing</span><span class="p">(</span><span class="n">t</span> <span class="p">=&gt;</span>
@@ -778,7 +778,7 @@ Replace built-in roles with custom role definitions scoped to minimum necessary 
 
 
 
-<h2 id="scalability-kubernetes-scales-pods-not-systems"><a href="/posts/kubernetes-not-platform-strategy/#scalability-kubernetes-scales-pods-not-systems" title="Scalability: Kubernetes Scales Pods, Not Systems">Scalability: Kubernetes Scales Pods, Not Systems</a></h2>
+<h2 id="scalability-kubernetes-scales-pods-not-systems"><a href="https://daily-devops.net/posts/kubernetes-not-platform-strategy/#scalability-kubernetes-scales-pods-not-systems" title="Scalability: Kubernetes Scales Pods, Not Systems">Scalability: Kubernetes Scales Pods, Not Systems</a></h2>
 <p>Kubernetes scales replicas, not architectures. Database contention, synchronous dependencies, external API limits—they all remain regardless of how many pod copies you create. Kubernetes can amplify bottlenecks just as effectively as it amplifies capacity.</p>
 <p>I&rsquo;ve watched auto-scaling create 50 pod replicas, all waiting for the same database connection pool that maxed out at 100 connections. More pods didn&rsquo;t solve the problem—they made it worse by consuming resources while waiting.</p>
 <p>Event-driven scaling improves this, but only with architectural redesign. Kubernetes enables the <strong>mechanism</strong> for elasticity—you can scale replicas based on external signals. But the architecture determines whether that mechanism translates into actual scalability. Scaling 50 pods won&rsquo;t help if they&rsquo;re all waiting on the same bottleneck. That&rsquo;s a design problem, not an orchestration problem.</p>
@@ -786,14 +786,14 @@ Replace built-in roles with custom role definitions scoped to minimum necessary 
 
 
 
-<h2 id="backup-and-recovery-kubernetes-stops-completely"><a href="/posts/kubernetes-not-platform-strategy/#backup-and-recovery-kubernetes-stops-completely" title="Backup and Recovery: Kubernetes Stops Completely">Backup and Recovery: Kubernetes Stops Completely</a></h2>
+<h2 id="backup-and-recovery-kubernetes-stops-completely"><a href="https://daily-devops.net/posts/kubernetes-not-platform-strategy/#backup-and-recovery-kubernetes-stops-completely" title="Backup and Recovery: Kubernetes Stops Completely">Backup and Recovery: Kubernetes Stops Completely</a></h2>
 <p>Kubernetes restarts containers. It doesn&rsquo;t restore systems. State lives outside the cluster in databases, message queues, caches, and storage accounts. Backup and recovery remain responsibilities of data platforms and operational processes. Kubernetes has no concept of business continuity or disaster recovery beyond &ldquo;restart the pod.&rdquo;</p>
 <p>High availability masks failure. It doesn&rsquo;t undo it. A corrupted database doesn&rsquo;t care how many pod replicas exist or how fast Kubernetes can reschedule them. I&rsquo;ve responded to incidents where Kubernetes performed perfectly—immediate failover, health-driven routing—while the underlying data corruption spread across all replicas.</p>
 
 
 
 
-<h2 id="windows-containers-on-kubernetes-a-strong-architectural-smell"><a href="/posts/kubernetes-not-platform-strategy/#windows-containers-on-kubernetes-a-strong-architectural-smell" title="Windows Containers on Kubernetes: A Strong Architectural Smell">Windows Containers on Kubernetes: A Strong Architectural Smell</a></h2>
+<h2 id="windows-containers-on-kubernetes-a-strong-architectural-smell"><a href="https://daily-devops.net/posts/kubernetes-not-platform-strategy/#windows-containers-on-kubernetes-a-strong-architectural-smell" title="Windows Containers on Kubernetes: A Strong Architectural Smell">Windows Containers on Kubernetes: A Strong Architectural Smell</a></h2>
 <p>Windows containers are supported but introduce slower startup times (minutes versus seconds), limited ecosystem support, and operational asymmetry—separate node pools, different update cadence, higher costs. They&rsquo;re frequently used to avoid refactoring legacy workloads, turning Kubernetes into a compatibility layer rather than a platform.</p>
 <p>I&rsquo;ve seen .NET Framework applications from 2010 wrapped in Windows containers and deployed to Kubernetes because &ldquo;we&rsquo;re moving to cloud-native.&rdquo; The workload hadn&rsquo;t changed. The infrastructure complexity increased dramatically. They function, they complicate operations, and they rarely age well.</p>
 <p>Every Windows container deployment I&rsquo;ve reviewed eventually became a maintenance burden. The startup time alone makes scaling problematic. Windows licensing costs amplify infrastructure expenses. And the operational split between Linux and Windows node pools fragments your platform team&rsquo;s expertise.</p>
@@ -801,7 +801,7 @@ Replace built-in roles with custom role definitions scoped to minimum necessary 
 
 
 
-<h2 id="cost-and-organizational-economics"><a href="/posts/kubernetes-not-platform-strategy/#cost-and-organizational-economics" title="Cost and Organizational Economics">Cost and Organizational Economics</a></h2>
+<h2 id="cost-and-organizational-economics"><a href="https://daily-devops.net/posts/kubernetes-not-platform-strategy/#cost-and-organizational-economics" title="Cost and Organizational Economics">Cost and Organizational Economics</a></h2>
 <p>Kubernetes isn&rsquo;t cost-neutral—a realization that typically arrives 3-6 months after initial deployment when finance asks why cloud costs doubled. It shifts cost visibility from infrastructure to organization: platform teams grow from 2 to 8 people, node pools sit idle waiting for burst capacity that happens twice a month, Windows nodes amplify costs through licensing and compute, observability instrumentation adds runtime overhead and egress costs.</p>
 <p>Technical efficiency—improved resource utilization through bin-packing and scheduling—often comes at <strong>organizational expense</strong>: larger platform teams, slower iteration velocity (every change needs cluster-wide validation), distributed debugging complexity (which of the 15 services in the trace actually caused the timeout?).</p>
 <p>The calculation isn&rsquo;t universal. It depends on workload mix, team structure, organizational tolerance for operational complexity. For companies running 200+ microservices with dedicated SRE teams, Kubernetes pays dividends. For companies running 8 services with 3 developers, it&rsquo;s often overhead.</p>
@@ -809,7 +809,7 @@ Replace built-in roles with custom role definitions scoped to minimum necessary 
 
 
 
-<h2 id="conclusion-kubernetes-concentrates-architectural-responsibility"><a href="/posts/kubernetes-not-platform-strategy/#conclusion-kubernetes-concentrates-architectural-responsibility" title="Conclusion: Kubernetes Concentrates Architectural Responsibility">Conclusion: Kubernetes Concentrates Architectural Responsibility</a></h2>
+<h2 id="conclusion-kubernetes-concentrates-architectural-responsibility"><a href="https://daily-devops.net/posts/kubernetes-not-platform-strategy/#conclusion-kubernetes-concentrates-architectural-responsibility" title="Conclusion: Kubernetes Concentrates Architectural Responsibility">Conclusion: Kubernetes Concentrates Architectural Responsibility</a></h2>
 <p>Kubernetes is powerful and, in specific scenarios, the right choice: stateless Linux-based APIs with clean 12-factor design, event-driven background workers that scale horizontally, organizations with dedicated platform teams who can absorb operational complexity, and standardized workload portfolios where 80%+ of applications fit predictable patterns.</p>
 <p>Outside these boundaries, Kubernetes doesn&rsquo;t remove responsibility. It concentrates it. The responsibilities I&rsquo;ve outlined (governance, identity, networking, security, observability, backup) don&rsquo;t disappear. They become explicit architectural decisions that someone on your team must own, implement, and maintain.</p>
 <p>Kubernetes is not governance. That lives at the subscription, policy, and organizational level. It&rsquo;s not identity. That authority is Entra ID. It&rsquo;s not the security perimeter. That&rsquo;s the network, the firewall, and the defense-in-depth controls you build around the cluster. It&rsquo;s not backup and recovery. That responsibility belongs to data platforms and business continuity planning. It&rsquo;s not observability. That&rsquo;s an application design concern requiring deliberate instrumentation.</p>
@@ -846,7 +846,7 @@ Replace built-in roles with custom role definitions scoped to minimum necessary 
 
 
 
-<h2 id="the-core-problem-logging-isnt-about-logging"><a href="/posts/dotnet-advanced-logging/#the-core-problem-logging-isnt-about-logging" title="The Core Problem: Logging Isn&rsquo;t About Logging">The Core Problem: Logging Isn&rsquo;t About Logging</a></h2>
+<h2 id="the-core-problem-logging-isnt-about-logging"><a href="https://daily-devops.net/posts/dotnet-advanced-logging/#the-core-problem-logging-isnt-about-logging" title="The Core Problem: Logging Isn&rsquo;t About Logging">The Core Problem: Logging Isn&rsquo;t About Logging</a></h2>
 <p>Here&rsquo;s the fundamental issue: most teams approach logging in a fundamentally backward way. They start by asking themselves: &ldquo;What should we log?&rdquo;</p>
 <p>That&rsquo;s completely wrong. The right question—the one that changes everything—is: &ldquo;What information do we absolutely need to diagnose a production failure when everything is burning?&rdquo;</p>
 <p>Because logging isn&rsquo;t a feature. It&rsquo;s insurance. And like all insurance, you want to pay the minimum premium for maximum coverage. You don&rsquo;t insure against every possible outcome; you insure against the catastrophic ones.</p>
@@ -854,7 +854,7 @@ Replace built-in roles with custom role definitions scoped to minimum necessary 
 
 
 
-<h2 id="anti-pattern-1-logging-everything-just-in-case"><a href="/posts/dotnet-advanced-logging/#anti-pattern-1-logging-everything-just-in-case" title="Anti-Pattern 1: Logging Everything &ldquo;Just in Case&rdquo;">Anti-Pattern 1: Logging Everything &ldquo;Just in Case&rdquo;</a></h2>
+<h2 id="anti-pattern-1-logging-everything-just-in-case"><a href="https://daily-devops.net/posts/dotnet-advanced-logging/#anti-pattern-1-logging-everything-just-in-case" title="Anti-Pattern 1: Logging Everything &ldquo;Just in Case&rdquo;">Anti-Pattern 1: Logging Everything &ldquo;Just in Case&rdquo;</a></h2>
 <p>I&rsquo;ve seen applications log 50+ MB per request. Developers reasoned with apparent logic: &ldquo;More data = better debugging.&rdquo;</p>
 <p>This is not just wrong. It&rsquo;s catastrophically wrong. And I can prove it with concrete math and real-world consequences.</p>
 <p><strong>The Reality of Excessive Logging</strong></p>
@@ -875,7 +875,7 @@ Replace built-in roles with custom role definitions scoped to minimum necessary 
 
 
 
-<h2 id="anti-pattern-2-fire-and-forget-observability"><a href="/posts/dotnet-advanced-logging/#anti-pattern-2-fire-and-forget-observability" title="Anti-Pattern 2: Fire-and-Forget Observability">Anti-Pattern 2: Fire-and-Forget Observability</a></h2>
+<h2 id="anti-pattern-2-fire-and-forget-observability"><a href="https://daily-devops.net/posts/dotnet-advanced-logging/#anti-pattern-2-fire-and-forget-observability" title="Anti-Pattern 2: Fire-and-Forget Observability">Anti-Pattern 2: Fire-and-Forget Observability</a></h2>
 <p>You&rsquo;ve attended a cloud architecture conference. You heard talks about observability and its importance. You read the Microsoft Learn documentation on Application Insights. You diligently configured it—set up the Azure SDK, added OpenTelemetry, made sure logs flow reliably to the cloud.</p>
 <p>You check the box: &ldquo;Observability: Done.&rdquo; Problem solved, right?</p>
 <p>Then production breaks at 2 AM. You wake up. You go to Application Insights and&hellip; find nothing useful. No signal, just noise. So you deploy a quick fix with logging at DEBUG level. Now you have terabytes of noise flooding in. You restart the service and hope it doesn&rsquo;t happen again. Problem &ldquo;fixed&rdquo; (until it does).</p>
@@ -891,7 +891,7 @@ Replace built-in roles with custom role definitions scoped to minimum necessary 
 
 
 
-<h2 id="anti-pattern-3-logging-without-correlation"><a href="/posts/dotnet-advanced-logging/#anti-pattern-3-logging-without-correlation" title="Anti-Pattern 3: Logging Without Correlation">Anti-Pattern 3: Logging Without Correlation</a></h2>
+<h2 id="anti-pattern-3-logging-without-correlation"><a href="https://daily-devops.net/posts/dotnet-advanced-logging/#anti-pattern-3-logging-without-correlation" title="Anti-Pattern 3: Logging Without Correlation">Anti-Pattern 3: Logging Without Correlation</a></h2>
 <p>A customer reports: &ldquo;My order didn&rsquo;t process.&rdquo; In a microservices architecture, that single request touched four different services. Now you&rsquo;re essentially a detective trying to solve a mystery.</p>
 <p>Without correlation IDs, finding the relevant logs across four different services becomes tedious, frustrating detective work. You search for &ldquo;order timeout&rdquo; and get 6 different orders from across the entire day. Which one is actually theirs? You cross-reference timestamps. You check payment logs. You check warehouse logs. You piece together a story. 30 minutes later, you finally find it. By then, the incident is already over. The customer has called your support team twice. You&rsquo;re exhausted.</p>
 <p>With proper correlation, one single trace ID connects everything together. ASP.NET Core generates this automatically—it&rsquo;s called HttpContext.TraceIdentifier. The same trace ID flows through every log entry for that specific request, across every service it touches. When a customer reports &ldquo;my order didn&rsquo;t process,&rdquo; you search by that one trace ID and see every step: API received it, validation passed, payment service timed out, warehouse was never notified. Done. You understand the entire story in 30 seconds instead of 30 minutes.</p>
@@ -900,7 +900,7 @@ Replace built-in roles with custom role definitions scoped to minimum necessary 
 
 
 
-<h2 id="anti-pattern-4-logging-performance-secrets"><a href="/posts/dotnet-advanced-logging/#anti-pattern-4-logging-performance-secrets" title="Anti-Pattern 4: Logging Performance Secrets">Anti-Pattern 4: Logging Performance Secrets</a></h2>
+<h2 id="anti-pattern-4-logging-performance-secrets"><a href="https://daily-devops.net/posts/dotnet-advanced-logging/#anti-pattern-4-logging-performance-secrets" title="Anti-Pattern 4: Logging Performance Secrets">Anti-Pattern 4: Logging Performance Secrets</a></h2>
 <p>Here&rsquo;s a pattern I&rsquo;ve seen derail production performance more often than most people admit: logging that hurts performance so severely that teams simply disable observability rather than pay the performance cost.</p>
 <p>Your application runs beautifully on your local machine. You ship it to production. Suddenly in production, it feels sluggish. Latency starts climbing. P95 latency goes from 50ms to 200ms. Users complain. You add more logging to debug the slow path. Now it&rsquo;s even slower. Much, much slower. You profile the application and find the surprising culprit: the logging itself is the bottleneck.</p>
 <p>This is the moment most teams give up on observability entirely. &ldquo;It&rsquo;s too expensive,&rdquo; they say. What they really mean: &ldquo;We instrumented it wrong and now we&rsquo;re paying the performance price.&rdquo;</p>
@@ -922,12 +922,12 @@ Replace built-in roles with custom role definitions scoped to minimum necessary 
 <p><strong>The Solution: Source-Generated Logging</strong></p>
 <p>Source-generated logging (LoggerMessage attribute, .NET 6+) completely flips this on its head. The compiler generates code at build time that knows: &ldquo;this parameter matters, that one doesn&rsquo;t. Here&rsquo;s the most efficient way to capture and format it.&rdquo; No runtime template parsing. No boxing. No wasted string allocation. Zero overhead when disabled.</p>
 <p>A clarification: the performance gain is primarily noticeable in high-frequency logging scenarios (thousands of calls per second). For low-frequency events like error logging or rare business events, the difference is measurable but not dramatic. The real power of LoggerMessage is its consistency across high-volume paths. Also worth noting: LoggerMessage requires <code>partial</code> methods, which means you can&rsquo;t use it everywhere—instance methods on regular classes need to be static partials, which limits where you can apply this pattern.</p>
-<p>I wrote extensively about this pattern in my <a href="/posts/compositeformat-performance-boost/">CompositeFormat article</a>, where I showed concretely how parsing overhead compounds at scale. The same principle applies here: parse once (at compile time), use a thousand times (at runtime). Source-generated logging is the logging equivalent of that core optimization. It delivers measurably better performance. It means measurably lower CPU usage. And the code is even cleaner and more maintainable.</p>
+<p>I wrote extensively about this pattern in my <a href="https://daily-devops.net/posts/compositeformat-performance-boost/">CompositeFormat article</a>, where I showed concretely how parsing overhead compounds at scale. The same principle applies here: parse once (at compile time), use a thousand times (at runtime). Source-generated logging is the logging equivalent of that core optimization. It delivers measurably better performance. It means measurably lower CPU usage. And the code is even cleaner and more maintainable.</p>
 
 
 
 
-<h2 id="anti-pattern-5-unstructured-logs-in-structured-systems"><a href="/posts/dotnet-advanced-logging/#anti-pattern-5-unstructured-logs-in-structured-systems" title="Anti-Pattern 5: Unstructured Logs in Structured Systems">Anti-Pattern 5: Unstructured Logs in Structured Systems</a></h2>
+<h2 id="anti-pattern-5-unstructured-logs-in-structured-systems"><a href="https://daily-devops.net/posts/dotnet-advanced-logging/#anti-pattern-5-unstructured-logs-in-structured-systems" title="Anti-Pattern 5: Unstructured Logs in Structured Systems">Anti-Pattern 5: Unstructured Logs in Structured Systems</a></h2>
 <p>You&rsquo;ve set up Application Insights correctly. You&rsquo;re sending structured logs to the cloud. But then someone does this:</p>
 <div class="highlight"><pre tabindex="0" class="chroma"><code class="language-csharp" data-lang="csharp"><span class="line"><span class="cl"><span class="c1">// DON&#39;T: Free-form text—not queryable or searchable</span>
 </span></span><span class="line"><span class="cl"><span class="n">logger</span><span class="p">.</span><span class="n">LogError</span><span class="p">(</span><span class="s">$&#34;Order 12345 failed. Payment service returned 429...&#34;</span><span class="p">);</span>
@@ -941,13 +941,13 @@ Replace built-in roles with custom role definitions scoped to minimum necessary 
 
 
 
-<h2 id="the-practical-path-forward"><a href="/posts/dotnet-advanced-logging/#the-practical-path-forward" title="The Practical Path Forward">The Practical Path Forward</a></h2>
+<h2 id="the-practical-path-forward"><a href="https://daily-devops.net/posts/dotnet-advanced-logging/#the-practical-path-forward" title="The Practical Path Forward">The Practical Path Forward</a></h2>
 <p>So how do you actually fix these patterns? The answer isn&rsquo;t more generic best practices. It&rsquo;s not buying more tools. It&rsquo;s building deliberate, intentional, carefully designed observability built specifically for your application.</p>
 
 
 
 
-<h3 id="step-1-identify-your-critical-paths"><a href="/posts/dotnet-advanced-logging/#step-1-identify-your-critical-paths" title="Step 1: Identify Your Critical Paths">Step 1: Identify Your Critical Paths</a></h3>
+<h3 id="step-1-identify-your-critical-paths"><a href="https://daily-devops.net/posts/dotnet-advanced-logging/#step-1-identify-your-critical-paths" title="Step 1: Identify Your Critical Paths">Step 1: Identify Your Critical Paths</a></h3>
 <p>Write down the 3-5 user flows that actually matter in your system. Not every single code path. The ones where failure creates real incidents and angry customers.</p>
 <p>For an e-commerce system: order placement → payment processing → warehouse notification.
 For a SaaS platform: user sign-up → authentication → data access → export.
@@ -957,7 +957,7 @@ For an API service: request validation → business logic → response serializa
 
 
 
-<h3 id="step-2-map-failure-modes"><a href="/posts/dotnet-advanced-logging/#step-2-map-failure-modes" title="Step 2: Map Failure Modes">Step 2: Map Failure Modes</a></h3>
+<h3 id="step-2-map-failure-modes"><a href="https://daily-devops.net/posts/dotnet-advanced-logging/#step-2-map-failure-modes" title="Step 2: Map Failure Modes">Step 2: Map Failure Modes</a></h3>
 <p>For each critical path, list concretely what can go wrong. Not everything theoretically possible. The specific failures you&rsquo;ve actually dealt with in production:</p>
 <ul>
 <li>Payment timeout (how long does it take to decide? What&rsquo;s the timeout value?)</li>
@@ -972,7 +972,7 @@ For an API service: request validation → business logic → response serializa
 
 
 
-<h3 id="step-3-instrument-deliberately"><a href="/posts/dotnet-advanced-logging/#step-3-instrument-deliberately" title="Step 3: Instrument Deliberately">Step 3: Instrument Deliberately</a></h3>
+<h3 id="step-3-instrument-deliberately"><a href="https://daily-devops.net/posts/dotnet-advanced-logging/#step-3-instrument-deliberately" title="Step 3: Instrument Deliberately">Step 3: Instrument Deliberately</a></h3>
 <p>Now you log only when something meaningful happens:</p>
 <ul>
 <li>A critical path step completes (success or specific failure)</li>
@@ -984,14 +984,14 @@ For an API service: request validation → business logic → response serializa
 
 
 
-<h3 id="step-4-make-logs-actionable"><a href="/posts/dotnet-advanced-logging/#step-4-make-logs-actionable" title="Step 4: Make Logs Actionable">Step 4: Make Logs Actionable</a></h3>
+<h3 id="step-4-make-logs-actionable"><a href="https://daily-devops.net/posts/dotnet-advanced-logging/#step-4-make-logs-actionable" title="Step 4: Make Logs Actionable">Step 4: Make Logs Actionable</a></h3>
 <p>Here&rsquo;s the test: when someone reads a log line at 3 AM during an incident, can they immediately understand what was happening and what went wrong? Or do they need to cross-reference five other services, query the database, check five other log systems, and piece together a story?</p>
 <p>If it&rsquo;s the latter, restructure your log. Make it self-contained. Include the context that matters. Make it so someone can understand what happened without detective work.</p>
 
 
 
 
-<h3 id="step-5-use-sampling-for-scale"><a href="/posts/dotnet-advanced-logging/#step-5-use-sampling-for-scale" title="Step 5: Use Sampling for Scale">Step 5: Use Sampling for Scale</a></h3>
+<h3 id="step-5-use-sampling-for-scale"><a href="https://daily-devops.net/posts/dotnet-advanced-logging/#step-5-use-sampling-for-scale" title="Step 5: Use Sampling for Scale">Step 5: Use Sampling for Scale</a></h3>
 <p>You can&rsquo;t keep every single log entry. But you actually don&rsquo;t need to. Use context-aware, intelligent sampling:</p>
 <ul>
 <li>Keep 100% of errors and warnings (these are rare and valuable)</li>
@@ -1004,7 +1004,7 @@ For an API service: request validation → business logic → response serializa
 
 
 
-<h2 id="real-example-the-safe-approach"><a href="/posts/dotnet-advanced-logging/#real-example-the-safe-approach" title="Real Example: The Safe Approach">Real Example: The Safe Approach</a></h2>
+<h2 id="real-example-the-safe-approach"><a href="https://daily-devops.net/posts/dotnet-advanced-logging/#real-example-the-safe-approach" title="Real Example: The Safe Approach">Real Example: The Safe Approach</a></h2>
 <p>When you combine all these principles—deliberate instrumentation, source-generated logging, correlation IDs, specific failure modes—the result looks like this:</p>
 <p>You log only when a critical path step completes. If it succeeds, one single log entry confirms it happened. If it fails, you log the specific failure mode (timeout, rate limit, validation error) with enough context to diagnose immediately. You use ActivitySource to track the operation through services. You keep the happy path silent—no noise about intermediate steps that didn&rsquo;t fail.</p>
 <p>Instead of sprawling code with dozens of unnecessary log statements, you have surgical, intentional instrumentation. Each log line earns its place because it answers a specific diagnostic question. You use W3C Trace Context headers (traceparent/tracestate) to correlate across services automatically. The result: when something breaks at 3 AM, you don&rsquo;t sift through chaos. You have a clear narrative: here&rsquo;s what the request tried to do, here&rsquo;s where it failed in which service, here&rsquo;s why. One single trace ID connects everything.</p>
@@ -1012,7 +1012,7 @@ For an API service: request validation → business logic → response serializa
 
 
 
-<h2 id="conclusion-know-why-before-you-know-what"><a href="/posts/dotnet-advanced-logging/#conclusion-know-why-before-you-know-what" title="Conclusion: Know Why Before You Know What">Conclusion: Know Why Before You Know What</a></h2>
+<h2 id="conclusion-know-why-before-you-know-what"><a href="https://daily-devops.net/posts/dotnet-advanced-logging/#conclusion-know-why-before-you-know-what" title="Conclusion: Know Why Before You Know What">Conclusion: Know Why Before You Know What</a></h2>
 <p>The difference between teams that own production and teams that merely survive it isn&rsquo;t logging volume. It&rsquo;s logging intelligence and intention.</p>
 <p>The teams with genuinely healthy observability don&rsquo;t log more. They log smarter. They understand their failure modes deeply. They instrument not for completeness, but for purpose. They keep logs queryable because they know they&rsquo;ll search them under pressure. They use sampling strategically instead of trying to keep everything.</p>
 <p>Most importantly: they make every log line <em>count</em>. There&rsquo;s no filler. No speculation. No &ldquo;this might be useful someday.&rdquo; Every log line answers a question.</p>

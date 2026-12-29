@@ -34,7 +34,7 @@
 
 
 
-<h2 id="what-actually-limits-how-many-agents-you-get"><a href="/posts/azure-devops-managed-pools-scaling/#what-actually-limits-how-many-agents-you-get" title="What actually limits how many agents you get">What actually limits how many agents you get</a></h2>
+<h2 id="what-actually-limits-how-many-agents-you-get"><a href="https://daily-devops.net/posts/azure-devops-managed-pools-scaling/#what-actually-limits-how-many-agents-you-get" title="What actually limits how many agents you get">What actually limits how many agents you get</a></h2>
 <p>The hard ceiling is <code>maximumConcurrency</code>, shown as Maximum agents in the portal. It is the maximum number of agents that can be provisioned at the same time in the pool, nothing more.</p>
 <p>Two things are easy to confuse here:</p>
 <ul>
@@ -51,7 +51,7 @@
 
 
 
-<h2 id="stateless-or-stateful-decide-what-happens-after-the-job"><a href="/posts/azure-devops-managed-pools-scaling/#stateless-or-stateful-decide-what-happens-after-the-job" title="Stateless or stateful: decide what happens after the job">Stateless or stateful: decide what happens after the job</a></h2>
+<h2 id="stateless-or-stateful-decide-what-happens-after-the-job"><a href="https://daily-devops.net/posts/azure-devops-managed-pools-scaling/#stateless-or-stateful-decide-what-happens-after-the-job" title="Stateless or stateful: decide what happens after the job">Stateless or stateful: decide what happens after the job</a></h2>
 <p>The agent state is configured through <code>agentProfile.kind</code> in ARM, and through the mutually exclusive <code>stateless_agent</code> and <code>stateful_agent</code> blocks in Terraform.</p>
 <p>Stateless is the default. A new agent is procured for every job and discarded afterwards. You get a clean machine each time, nothing leaks from one run into the next, and the documentation explicitly recommends stateless pools as a defense against supply chain attacks. For a pipeline that builds third-party dependencies and signs artifacts, this is the setting I would defend in any architecture review.</p>
 <div class="highlight"><pre tabindex="0" class="chroma"><code class="language-hcl" data-lang="hcl"><span class="line"><span class="cl"><span class="nx">stateless_agent</span> <span class="p">{}</span>
@@ -71,12 +71,12 @@
 <li>A running job is not killed by the lifetime timer, but individual jobs in Managed DevOps Pools can run for two days at most, regardless of the configured lifetime.</li>
 </ul>
 <p>The documentation calls grace periods the most cost-effective way to run stateful pools for pipelines with consistent load, and notably they do not require standby mode at all. If your team commits steadily during the day, a 20 to 30 minute grace period keeps warm agents around between builds without a schedule to maintain.</p>
-<p>The security trade-off is real, though. A stateful agent that ran a pull request validation from an untrusted branch is a different asset than a fresh VM. I keep stateful pools for trusted main-branch builds and leave everything else stateless. If you want to see how gates fit into that picture, my article on <a href="/posts/continuous-deployment-security-gates/">continuous deployment security gates</a> covers the other half of the story.</p>
+<p>The security trade-off is real, though. A stateful agent that ran a pull request validation from an untrusted branch is a different asset than a fresh VM. I keep stateful pools for trusted main-branch builds and leave everything else stateless. If you want to see how gates fit into that picture, my article on <a href="https://daily-devops.net/posts/continuous-deployment-security-gates/">continuous deployment security gates</a> covers the other half of the story.</p>
 
 
 
 
-<h2 id="standby-agents-the-three-modes"><a href="/posts/azure-devops-managed-pools-scaling/#standby-agents-the-three-modes" title="Standby agents: the three modes">Standby agents: the three modes</a></h2>
+<h2 id="standby-agents-the-three-modes"><a href="https://daily-devops.net/posts/azure-devops-managed-pools-scaling/#standby-agents-the-three-modes" title="Standby agents: the three modes">Standby agents: the three modes</a></h2>
 <p>Without standby agents, every job waits for a machine. The documentation puts the on-demand wait at anywhere from a few moments up to about 15 minutes. With a standby agent in the ready state, startup, connection and job start typically take between 10 seconds and a minute, depending on SKU speed, image and networking.</p>
 <p>A standby agent is capacity you pay for in advance, whether a job arrives or not. Every standby decision comes down to how much waiting that money should buy.</p>
 <p>Standby mode lives in <code>agentProfile.resourcePredictionsProfile</code> in ARM. In Terraform you nest a <code>manual_resource_prediction</code> or <code>automatic_resource_prediction</code> block (at most one of them, none means off) inside the agent block. There are three states: off, manual and automatic. The standby count in any scheme cannot exceed Maximum agents.</p>
@@ -84,13 +84,13 @@
 
 
 
-<h3 id="off-agents-on-demand"><a href="/posts/azure-devops-managed-pools-scaling/#off-agents-on-demand" title="Off: agents on demand">Off: agents on demand</a></h3>
+<h3 id="off-agents-on-demand"><a href="https://daily-devops.net/posts/azure-devops-managed-pools-scaling/#off-agents-on-demand" title="Off: agents on demand">Off: agents on demand</a></h3>
 <p>This is the default. You configure nothing and omit the <code>resourcePredictionsProfile</code> section. It is perfectly fine for nightly builds, rarely used pools and any workload where nobody stares at a pipeline waiting for it to start.</p>
 
 
 
 
-<h3 id="manual-you-know-your-usage-pattern"><a href="/posts/azure-devops-managed-pools-scaling/#manual-you-know-your-usage-pattern" title="Manual: you know your usage pattern">Manual: you know your usage pattern</a></h3>
+<h3 id="manual-you-know-your-usage-pattern"><a href="https://daily-devops.net/posts/azure-devops-managed-pools-scaling/#manual-you-know-your-usage-pattern" title="Manual: you know your usage pattern">Manual: you know your usage pattern</a></h3>
 <p>Manual mode is for teams who can describe their workload with a calendar. You set a <code>timeZone</code> once for the whole pool and a <code>daysData</code> list. The list has either one item (all-week scheme) or seven items starting with <strong>Sunday</strong>. Each item maps times to standby counts, and a count holds until the next entry.</p>
 <p>Here is a weekday scheme for a team in Germany: four standby agents from 07:00 to 18:00, Monday to Friday. In Terraform, the <code>azurerm</code> provider flattens <code>daysData</code> into one <code>&lt;weekday&gt;_schedule</code> block per entry (plus the integer attribute <code>all_week_schedule</code> for the all-week scheme) and <code>timeZone</code> into <code>time_zone_name</code>.</p>
 <div class="highlight"><pre tabindex="0" class="chroma"><code class="language-hcl" data-lang="hcl"><span class="line"><span class="cl"><span class="nx">stateless_agent</span> <span class="p">{</span>
@@ -165,7 +165,7 @@
 
 
 
-<h3 id="automatic-let-the-history-decide"><a href="/posts/azure-devops-managed-pools-scaling/#automatic-let-the-history-decide" title="Automatic: let the history decide">Automatic: let the history decide</a></h3>
+<h3 id="automatic-let-the-history-decide"><a href="https://daily-devops.net/posts/azure-devops-managed-pools-scaling/#automatic-let-the-history-decide" title="Automatic: let the history decide">Automatic: let the history decide</a></h3>
 <p>Automatic mode looks at the past three weeks of usage (if available), groups queued sessions of the pool into five-minute periods and assigns a percentile to each hour. You control the percentile with <code>predictionPreference</code>:</p>
 <table>
 	<thead>
@@ -213,7 +213,7 @@
 
 
 
-<h2 id="azure-cli-a-different-json-shape"><a href="/posts/azure-devops-managed-pools-scaling/#azure-cli-a-different-json-shape" title="Azure CLI: a different JSON shape">Azure CLI: a different JSON shape</a></h2>
+<h2 id="azure-cli-a-different-json-shape"><a href="https://daily-devops.net/posts/azure-devops-managed-pools-scaling/#azure-cli-a-different-json-shape" title="Azure CLI: a different JSON shape">Azure CLI: a different JSON shape</a></h2>
 <p>The Azure CLI takes the profile as a JSON file through <code>--agent-profile</code> on <code>az mdp pool create</code> and <code>az mdp pool update</code>. Note that the shape differs from the ARM template one: the kind becomes a property name.</p>
 <div class="highlight"><pre tabindex="0" class="chroma"><code class="language-bash" data-lang="bash"><span class="line"><span class="cl">az mdp pool update <span class="se">\
 </span></span></span><span class="line"><span class="cl">  --name build-pool <span class="se">\
@@ -240,7 +240,7 @@
 
 
 
-<h2 id="standby-agents-across-multiple-images"><a href="/posts/azure-devops-managed-pools-scaling/#standby-agents-across-multiple-images" title="Standby agents across multiple images">Standby agents across multiple images</a></h2>
+<h2 id="standby-agents-across-multiple-images"><a href="https://daily-devops.net/posts/azure-devops-managed-pools-scaling/#standby-agents-across-multiple-images" title="Standby agents across multiple images">Standby agents across multiple images</a></h2>
 <p>A pool can offer several images, for example Windows and Ubuntu. The standby capacity is then divided by the <code>buffer</code> property in the <code>images</code> section, which is a percentage of the standby agents for that image. You can use <code>'*'</code> to distribute equally, or integers that must total 100. The REST application programming interface (API) defines <code>buffer</code> as a string (default <code>&quot;*&quot;</code>), and the <code>azurerm</code> provider&rsquo;s <code>buffer</code> is a string too (<code>&quot;*&quot;</code> or <code>&quot;0&quot;</code> to <code>&quot;100&quot;</code>).</p>
 <div class="highlight"><pre tabindex="0" class="chroma"><code class="language-hcl" data-lang="hcl"><span class="line"><span class="cl"><span class="nx">virtual_machine_scale_set_fabric</span> <span class="p">{</span>
 </span></span><span class="line"><span class="cl">  <span class="nx">sku_name</span> <span class="o">=</span> <span class="s2">&#34;Standard_D4ads_v5&#34;</span>
@@ -264,7 +264,7 @@
 
 
 
-<h2 id="a-complete-pool-assembled"><a href="/posts/azure-devops-managed-pools-scaling/#a-complete-pool-assembled" title="A complete pool, assembled">A complete pool, assembled</a></h2>
+<h2 id="a-complete-pool-assembled"><a href="https://daily-devops.net/posts/azure-devops-managed-pools-scaling/#a-complete-pool-assembled" title="A complete pool, assembled">A complete pool, assembled</a></h2>
 <p>For reference, this is a complete pool resource. It uses the <code>azurerm_managed_devops_pool</code> resource from the AzureRM provider, which exposes agent state, manual and automatic standby schedules and image buffers as first-class blocks, so there is no need for the <code>azapi</code> provider here. Compared with the ARM schema, the provider hides discriminators such as the organization kind and the <code>Vmss</code> fabric kind, and you attach the pool to a Dev Center project through <code>dev_center_project_id</code>. Check the <a href="https://registry.terraform.io/providers/hashicorp/azurerm/latest/docs/resources/managed_devops_pool" target="_blank" rel="noopener external noreferrer">provider documentation</a> for the version you pin. Treat it as a starting point, not a drop-in: parameter values, project association and permissions depend on your environment.</p>
 <p>On versions: the <code>azurerm_managed_devops_pool</code> resource is available since AzureRM provider 4.68.0, and all Terraform snippets in this article pass <code>terraform validate</code> on 4.68.0 and 5.7.0. OpenTofu resolves the same <code>hashicorp/azurerm</code> provider from its own registry, so the HCL carries over unchanged, although I only ran the validation with Terraform. The ARM snippets target API version <code>2026-06-02</code>, the latest stable version of <code>Microsoft.DevOpsInfrastructure/pools</code>. The scaling documentation still shows <code>2025-09-20</code>, but the agent profile, standby and image buffer properties used here are identical in both versions; <code>2026-06-02</code> adds features on top, such as mixing several VM sizes in one pool. The <code>az mdp</code> CLI extension calls its own pinned API version, but the <code>--agent-profile</code> shape shown above is the one from the documentation.</p>
 <div class="highlight"><pre tabindex="0" class="chroma"><code class="language-hcl" data-lang="hcl"><span class="line"><span class="cl"><span class="kr">variable</span> <span class="s2">&#34;dev_center_project_id&#34;</span> <span class="p">{</span>
@@ -350,7 +350,7 @@
 
 
 
-<h2 id="how-we-use-it-cascading-pipelines-and-fan-out-deployments"><a href="/posts/azure-devops-managed-pools-scaling/#how-we-use-it-cascading-pipelines-and-fan-out-deployments" title="How we use it: cascading pipelines and fan-out deployments">How we use it: cascading pipelines and fan-out deployments</a></h2>
+<h2 id="how-we-use-it-cascading-pipelines-and-fan-out-deployments"><a href="https://daily-devops.net/posts/azure-devops-managed-pools-scaling/#how-we-use-it-cascading-pipelines-and-fan-out-deployments" title="How we use it: cascading pipelines and fan-out deployments">How we use it: cascading pipelines and fan-out deployments</a></h2>
 <p>Our own pipeline landscape is a good stress test for all of this. Two patterns dominate it. The first is cascading pipelines: a build completes, its pipeline completion trigger starts the next pipeline, which in turn kicks off further pipelines. The second is fan-out deployments, where a small change, sometimes a single line in a shared template or configuration, starts a large number of deployments at once.</p>
 <p>Both patterns produce bursts, not steady load. On a static fleet of self-hosted agents, a burst like that means either long queues or a fleet sized for the worst case that sits idle most of the day. With MDP we handle it with two settings:</p>
 <ul>
@@ -362,7 +362,7 @@
 
 
 
-<h2 id="recommendations-by-scenario"><a href="/posts/azure-devops-managed-pools-scaling/#recommendations-by-scenario" title="Recommendations by scenario">Recommendations by scenario</a></h2>
+<h2 id="recommendations-by-scenario"><a href="https://daily-devops.net/posts/azure-devops-managed-pools-scaling/#recommendations-by-scenario" title="Recommendations by scenario">Recommendations by scenario</a></h2>
 <p>There is no universally correct setup. This is what I would start with and why.</p>
 <table>
 	<thead>
@@ -423,7 +423,7 @@
 
 
 
-<h2 id="pitfalls-i-would-check-first"><a href="/posts/azure-devops-managed-pools-scaling/#pitfalls-i-would-check-first" title="Pitfalls I would check first">Pitfalls I would check first</a></h2>
+<h2 id="pitfalls-i-would-check-first"><a href="https://daily-devops.net/posts/azure-devops-managed-pools-scaling/#pitfalls-i-would-check-first" title="Pitfalls I would check first">Pitfalls I would check first</a></h2>
 <p>When a pool &ldquo;scales badly&rdquo;, this is my checklist, in order:</p>
 <ol>
 <li>Are there actually ready agents when the job is queued? Jobs fall back to on-demand provisioning when more jobs are queued than standby agents exist, when they are queued outside the schedule, and when the standby count is empty.</li>
@@ -438,7 +438,7 @@
 
 
 
-<h2 id="conclusion"><a href="/posts/azure-devops-managed-pools-scaling/#conclusion" title="Conclusion">Conclusion</a></h2>
+<h2 id="conclusion"><a href="https://daily-devops.net/posts/azure-devops-managed-pools-scaling/#conclusion" title="Conclusion">Conclusion</a></h2>
 <p>Scaling in Managed DevOps Pools is <strong>a latency purchase, not a capacity purchase</strong>. Capacity is bounded by quota and parallelism. What you buy with standby agents is the absence of waiting.</p>
 <p>My practical recommendation: start stateless with standby off, measure how long jobs actually wait, and add the cheapest mechanism that fixes the wait. For steady load that is a grace period on a stateful pool for trusted builds. For predictable peaks it is a manual weekday schedule with explicit zeros. For irregular load it is automatic mode at <code>Balanced</code>. And whatever you choose, put it in Terraform, review it like code and revisit it after a month of real data.</p>
 ]]></content>
@@ -473,13 +473,13 @@
 
 
 
-<h2 id="the-checklist-ceremony-a-horror-story"><a href="/posts/compliance-verification-dotnet-cli/#the-checklist-ceremony-a-horror-story" title="The Checklist Ceremony (A Horror Story)">The Checklist Ceremony (A Horror Story)</a></h2>
+<h2 id="the-checklist-ceremony-a-horror-story"><a href="https://daily-devops.net/posts/compliance-verification-dotnet-cli/#the-checklist-ceremony-a-horror-story" title="The Checklist Ceremony (A Horror Story)">The Checklist Ceremony (A Horror Story)</a></h2>
 <p>Let&rsquo;s talk about what I see in organizations that claim to be &ldquo;compliant.&rdquo;</p>
 
 
 
 
-<h3 id="the-sacred-document"><a href="/posts/compliance-verification-dotnet-cli/#the-sacred-document" title="The Sacred Document">The Sacred Document</a></h3>
+<h3 id="the-sacred-document"><a href="https://daily-devops.net/posts/compliance-verification-dotnet-cli/#the-sacred-document" title="The Sacred Document">The Sacred Document</a></h3>
 <p>A Word document titled <code>Security_Compliance_Checklist_v3_FINAL_v2_REALLY_FINAL.docx</code> gets circulated before each release. Someone (usually whoever lost the argument about who has to do it this time) manually verifies items:</p>
 <div class="highlight"><pre tabindex="0" class="chroma"><code class="language-text" data-lang="text"><span class="line"><span class="cl">☐ Check code for hardcoded secrets (search GitHub for &#34;password&#34;, &#34;apikey&#34;)
 </span></span><span class="line"><span class="cl">☐ Verify all API endpoints require authentication (manually test 10 endpoints)
@@ -492,7 +492,7 @@
 
 
 
-<h3 id="what-actually-happens-spoiler-nothing-good"><a href="/posts/compliance-verification-dotnet-cli/#what-actually-happens-spoiler-nothing-good" title="What Actually Happens (Spoiler: Nothing Good)">What Actually Happens (Spoiler: Nothing Good)</a></h3>
+<h3 id="what-actually-happens-spoiler-nothing-good"><a href="https://daily-devops.net/posts/compliance-verification-dotnet-cli/#what-actually-happens-spoiler-nothing-good" title="What Actually Happens (Spoiler: Nothing Good)">What Actually Happens (Spoiler: Nothing Good)</a></h3>
 <p><strong>Inconsistent execution.</strong> Different team members interpret &ldquo;check for secrets&rdquo; differently. One searches for &ldquo;password&rdquo; in the codebase. Another skips config files because &ldquo;those don&rsquo;t count, right?&rdquo; A third forgets entirely because they&rsquo;re three days behind on a feature that should have shipped last week.</p>
 <p><strong>No evidence trail.</strong> The checklist says &ldquo;completed&rdquo; but provides zero forensic evidence. An auditor asks, &ldquo;Can you prove API endpoints required authentication on March 15th?&rdquo; The answer is a signature and a shrug. Maybe a vague memory of clicking around in the portal.</p>
 <p><strong>Configuration drift goes unnoticed.</strong> The Azure portal shows correct settings <em>today</em>. Last week when someone disabled encryption for &ldquo;quick troubleshooting&rdquo; and forgot to re-enable it? That shipped to production. Nobody knows.</p>
@@ -502,7 +502,7 @@
 
 
 
-<h3 id="why-auditors-should-be-furious"><a href="/posts/compliance-verification-dotnet-cli/#why-auditors-should-be-furious" title="Why Auditors Should Be Furious">Why Auditors Should Be Furious</a></h3>
+<h3 id="why-auditors-should-be-furious"><a href="https://daily-devops.net/posts/compliance-verification-dotnet-cli/#why-auditors-should-be-furious" title="Why Auditors Should Be Furious">Why Auditors Should Be Furious</a></h3>
 <p>The standard requires &ldquo;regular&rdquo; compliance reviews. Regular means every deployment, every config change, every commit. Not &ldquo;quarterly when someone remembers.&rdquo; Not &ldquo;weekly if we&rsquo;re feeling disciplined.&rdquo;</p>
 <p>It also requires documented procedures. Screenshots in Word documents aren&rsquo;t procedures. They&rsquo;re artifacts from a specific moment that became lies the instant someone changed something.</p>
 <p>Manual compliance theater satisfies auditors who don&rsquo;t understand software. It doesn&rsquo;t satisfy the actual requirements. And increasingly, auditors <em>do</em> understand software.</p>
@@ -510,14 +510,14 @@
 
 
 
-<h2 id="the-fix-make-the-computer-do-it"><a href="/posts/compliance-verification-dotnet-cli/#the-fix-make-the-computer-do-it" title="The Fix: Make the Computer Do It">The Fix: Make the Computer Do It</a></h2>
+<h2 id="the-fix-make-the-computer-do-it"><a href="https://daily-devops.net/posts/compliance-verification-dotnet-cli/#the-fix-make-the-computer-do-it" title="The Fix: Make the Computer Do It">The Fix: Make the Computer Do It</a></h2>
 <p>Compliance verification needs to be automated, repeatable, verifiable, fast, and comprehensive. Humans are bad at all of these things. Computers are great at them.</p>
 <p>.NET CLI tools deliver exactly this. Here&rsquo;s how to build them.</p>
 
 
 
 
-<h3 id="building-your-compliance-scanner"><a href="/posts/compliance-verification-dotnet-cli/#building-your-compliance-scanner" title="Building Your Compliance Scanner">Building Your Compliance Scanner</a></h3>
+<h3 id="building-your-compliance-scanner"><a href="https://daily-devops.net/posts/compliance-verification-dotnet-cli/#building-your-compliance-scanner" title="Building Your Compliance Scanner">Building Your Compliance Scanner</a></h3>
 <p>We&rsquo;re creating a .NET Global Tool that scans code and infrastructure, then fails the pipeline when it finds problems. Simple concept, surprisingly effective.</p>
 <div class="highlight"><pre tabindex="0" class="chroma"><code class="language-bash" data-lang="bash"><span class="line"><span class="cl">dotnet new tool -n ComplianceScanner
 </span></span><span class="line"><span class="cl"><span class="nb">cd</span> ComplianceScanner
@@ -555,7 +555,7 @@
 
 
 
-<h3 id="finding-secrets-the-ones-your-team-swears-arent-there"><a href="/posts/compliance-verification-dotnet-cli/#finding-secrets-the-ones-your-team-swears-arent-there" title="Finding Secrets (The Ones Your Team Swears Aren&rsquo;t There)">Finding Secrets (The Ones Your Team Swears Aren&rsquo;t There)</a></h3>
+<h3 id="finding-secrets-the-ones-your-team-swears-arent-there"><a href="https://daily-devops.net/posts/compliance-verification-dotnet-cli/#finding-secrets-the-ones-your-team-swears-arent-there" title="Finding Secrets (The Ones Your Team Swears Aren&rsquo;t There)">Finding Secrets (The Ones Your Team Swears Aren&rsquo;t There)</a></h3>
 <p>Roslyn makes this embarrassingly simple:</p>
 <div class="highlight"><pre tabindex="0" class="chroma"><code class="language-csharp" data-lang="csharp"><span class="line"><span class="cl"><span class="kd">public</span> <span class="k">class</span> <span class="nc">SecretScanner</span>
 </span></span><span class="line"><span class="cl"><span class="p">{</span>
@@ -588,7 +588,7 @@
 
 
 
-<h3 id="finding-naked-endpoints"><a href="/posts/compliance-verification-dotnet-cli/#finding-naked-endpoints" title="Finding Naked Endpoints">Finding Naked Endpoints</a></h3>
+<h3 id="finding-naked-endpoints"><a href="https://daily-devops.net/posts/compliance-verification-dotnet-cli/#finding-naked-endpoints" title="Finding Naked Endpoints">Finding Naked Endpoints</a></h3>
 <p>Every ASP.NET Core controller endpoint should either have <code>[Authorize]</code> or an explicit <code>[AllowAnonymous]</code> with a documented reason. &ldquo;We forgot&rdquo; is not a documented reason.</p>
 <div class="highlight"><pre tabindex="0" class="chroma"><code class="language-csharp" data-lang="csharp"><span class="line"><span class="cl"><span class="kd">public</span> <span class="k">class</span> <span class="nc">AuthScanner</span>
 </span></span><span class="line"><span class="cl"><span class="p">{</span>
@@ -628,7 +628,7 @@
 
 
 
-<h3 id="infrastructure-reality-checks"><a href="/posts/compliance-verification-dotnet-cli/#infrastructure-reality-checks" title="Infrastructure Reality Checks">Infrastructure Reality Checks</a></h3>
+<h3 id="infrastructure-reality-checks"><a href="https://daily-devops.net/posts/compliance-verification-dotnet-cli/#infrastructure-reality-checks" title="Infrastructure Reality Checks">Infrastructure Reality Checks</a></h3>
 <p>Azure SDK lets you verify that what&rsquo;s <em>actually</em> deployed matches what everyone <em>thinks</em> is deployed. Spoiler: it often doesn&rsquo;t.</p>
 <div class="highlight"><pre tabindex="0" class="chroma"><code class="language-csharp" data-lang="csharp"><span class="line"><span class="cl"><span class="kd">public</span> <span class="k">class</span> <span class="nc">InfraValidator</span>
 </span></span><span class="line"><span class="cl"><span class="p">{</span>
@@ -664,7 +664,7 @@
 
 
 
-<h3 id="dependency-nightmares"><a href="/posts/compliance-verification-dotnet-cli/#dependency-nightmares" title="Dependency Nightmares">Dependency Nightmares</a></h3>
+<h3 id="dependency-nightmares"><a href="https://daily-devops.net/posts/compliance-verification-dotnet-cli/#dependency-nightmares" title="Dependency Nightmares">Dependency Nightmares</a></h3>
 <p>Good news: .NET already has this built in. Bad news: nobody&rsquo;s running it.</p>
 <div class="highlight"><pre tabindex="0" class="chroma"><code class="language-csharp" data-lang="csharp"><span class="line"><span class="cl"><span class="kd">public</span> <span class="kd">static</span> <span class="kd">async</span> <span class="n">Task</span><span class="p">&lt;</span><span class="n">List</span><span class="p">&lt;</span><span class="n">Violation</span><span class="p">&gt;&gt;</span> <span class="n">ScanVulnerabilitiesAsync</span><span class="p">(</span><span class="kt">string</span> <span class="n">path</span><span class="p">)</span>
 </span></span><span class="line"><span class="cl"><span class="p">{</span>
@@ -688,7 +688,7 @@
 
 
 
-<h3 id="wiring-it-into-your-pipeline"><a href="/posts/compliance-verification-dotnet-cli/#wiring-it-into-your-pipeline" title="Wiring It Into Your Pipeline">Wiring It Into Your Pipeline</a></h3>
+<h3 id="wiring-it-into-your-pipeline"><a href="https://daily-devops.net/posts/compliance-verification-dotnet-cli/#wiring-it-into-your-pipeline" title="Wiring It Into Your Pipeline">Wiring It Into Your Pipeline</a></h3>
 <p>Here&rsquo;s the GitHub Actions workflow that makes compliance a gate, not a suggestion:</p>
 <div class="highlight"><pre tabindex="0" class="chroma"><code class="language-yaml" data-lang="yaml"><span class="line"><span class="cl"><span class="nt">name</span><span class="p">:</span><span class="w"> </span><span class="l">Compliance Gate</span><span class="w">
 </span></span></span><span class="line"><span class="cl"><span class="w">
@@ -722,14 +722,14 @@
 
 
 
-<h3 id="reports-for-the-auditors"><a href="/posts/compliance-verification-dotnet-cli/#reports-for-the-auditors" title="Reports for the Auditors">Reports for the Auditors</a></h3>
+<h3 id="reports-for-the-auditors"><a href="https://daily-devops.net/posts/compliance-verification-dotnet-cli/#reports-for-the-auditors" title="Reports for the Auditors">Reports for the Auditors</a></h3>
 <p>Generate JSON, HTML, or Markdown reports from your scan results. Auditors love artifacts they can file. More importantly, <em>you</em> love having evidence when someone asks &ldquo;but did you actually check?&rdquo;</p>
 <p>The report generator is straightforward: serialize your violations to the format of choice, timestamp it, and archive it. The structure matters less than the fact that it exists and is generated automatically.</p>
 
 
 
 
-<h2 id="for-the-auditors-in-the-room"><a href="/posts/compliance-verification-dotnet-cli/#for-the-auditors-in-the-room" title="For the Auditors in the Room">For the Auditors in the Room</a></h2>
+<h2 id="for-the-auditors-in-the-room"><a href="https://daily-devops.net/posts/compliance-verification-dotnet-cli/#for-the-auditors-in-the-room" title="For the Auditors in the Room">For the Auditors in the Room</a></h2>
 <p>Yes, this satisfies the standard. Specifically:</p>
 <p><strong>A.5.36 (Regular compliance review):</strong> Running on every PR and deployment is &ldquo;regular.&rdquo; Quarterly manual checks are not.</p>
 <p><strong>A.8.8 (Vulnerability management):</strong> Automated scanning that blocks deployment beats &ldquo;we&rsquo;ll check NuGet.org when we remember.&rdquo;</p>
@@ -739,7 +739,7 @@
 
 
 
-<h2 id="rolling-this-out-without-a-mutiny"><a href="/posts/compliance-verification-dotnet-cli/#rolling-this-out-without-a-mutiny" title="Rolling This Out (Without a Mutiny)">Rolling This Out (Without a Mutiny)</a></h2>
+<h2 id="rolling-this-out-without-a-mutiny"><a href="https://daily-devops.net/posts/compliance-verification-dotnet-cli/#rolling-this-out-without-a-mutiny" title="Rolling This Out (Without a Mutiny)">Rolling This Out (Without a Mutiny)</a></h2>
 <p>Don&rsquo;t try to implement everything at once. That&rsquo;s how you get ignored.</p>
 <p><strong>Week 1: Secret scanning.</strong> Start with warnings. Let the team see what&rsquo;s been lurking. Move to failures once the initial panic subsides.</p>
 <p><strong>Week 2: Vulnerability checks.</strong> Add <code>dotnet list package --vulnerable</code> to the pipeline. Fail on CRITICAL. Watch the dependency update PRs roll in.</p>
@@ -750,7 +750,7 @@
 
 
 
-<h2 id="the-bottom-line"><a href="/posts/compliance-verification-dotnet-cli/#the-bottom-line" title="The Bottom Line">The Bottom Line</a></h2>
+<h2 id="the-bottom-line"><a href="https://daily-devops.net/posts/compliance-verification-dotnet-cli/#the-bottom-line" title="The Bottom Line">The Bottom Line</a></h2>
 <p>Manual compliance is a lie everyone agrees to tell. &ldquo;We checked&rdquo; means &ldquo;someone signed something.&rdquo; It doesn&rsquo;t mean the systems are actually secure.</p>
 <p>Automated CLI tools change the equation. They run every time. They check the same things. They generate evidence. They fail the build when something&rsquo;s wrong.</p>
 <p>.NET gives you <code>System.CommandLine</code> (finally at GA!), Roslyn, and the Azure SDK. The tooling exists. The patterns are straightforward. The only thing standing between your organization and actual compliance is the decision to stop pretending the Word doc is enough.</p>
@@ -794,7 +794,7 @@
 
 
 
-<h2 id="the-ship-it-mentality-and-why-its-destroying-you"><a href="/posts/continuous-deployment-security-gates/#the-ship-it-mentality-and-why-its-destroying-you" title="The &ldquo;Ship It&rdquo; Mentality (And Why It&rsquo;s Destroying You)">The &ldquo;Ship It&rdquo; Mentality (And Why It&rsquo;s Destroying You)</a></h2>
+<h2 id="the-ship-it-mentality-and-why-its-destroying-you"><a href="https://daily-devops.net/posts/continuous-deployment-security-gates/#the-ship-it-mentality-and-why-its-destroying-you" title="The &ldquo;Ship It&rdquo; Mentality (And Why It&rsquo;s Destroying You)">The &ldquo;Ship It&rdquo; Mentality (And Why It&rsquo;s Destroying You)</a></h2>
 <p>Here&rsquo;s what most deployment pipelines actually look like. I&rsquo;ve seen this exact pattern—or worse—at companies you&rsquo;ve definitely heard of:</p>
 <div class="highlight"><pre tabindex="0" class="chroma"><code class="language-yaml" data-lang="yaml"><span class="line"><span class="cl"><span class="nt">name</span><span class="p">:</span><span class="w"> </span><span class="l">YOLO Deploy</span><span class="w">
 </span></span></span><span class="line"><span class="cl"><span class="w">
@@ -827,7 +827,7 @@
 
 
 
-<h2 id="the-excuses-and-why-theyre-all-wrong"><a href="/posts/continuous-deployment-security-gates/#the-excuses-and-why-theyre-all-wrong" title="The Excuses (And Why They&rsquo;re All Wrong)">The Excuses (And Why They&rsquo;re All Wrong)</a></h2>
+<h2 id="the-excuses-and-why-theyre-all-wrong"><a href="https://daily-devops.net/posts/continuous-deployment-security-gates/#the-excuses-and-why-theyre-all-wrong" title="The Excuses (And Why They&rsquo;re All Wrong)">The Excuses (And Why They&rsquo;re All Wrong)</a></h2>
 <p>I&rsquo;ve heard every rationalization for shipping without security gates. Let me save you the breath.</p>
 <p><strong>&ldquo;We&rsquo;re a startup—we&rsquo;ll add security later.&rdquo;</strong><br>
 No, you won&rsquo;t. Technical debt compounds. The &ldquo;later&rdquo; you&rsquo;re imagining never arrives because you&rsquo;re always shipping the next feature. Meanwhile, you&rsquo;re building on a foundation of sand. When you finally try to add security, you&rsquo;ll discover it requires rewriting half your infrastructure.</p>
@@ -842,7 +842,7 @@ Than what, exactly? Than not getting breached? Than keeping your certification? 
 
 
 
-<h2 id="what-actual-security-looks-like"><a href="/posts/continuous-deployment-security-gates/#what-actual-security-looks-like" title="What Actual Security Looks Like">What Actual Security Looks Like</a></h2>
+<h2 id="what-actual-security-looks-like"><a href="https://daily-devops.net/posts/continuous-deployment-security-gates/#what-actual-security-looks-like" title="What Actual Security Looks Like">What Actual Security Looks Like</a></h2>
 <p>Enough about what&rsquo;s broken. Here&rsquo;s a GitHub Actions workflow that actually protects your systems. Copy it. Use it. Stop deploying garbage.</p>
 <div class="highlight"><pre tabindex="0" class="chroma"><code class="language-yaml" data-lang="yaml"><span class="line"><span class="cl"><span class="nt">name</span><span class="p">:</span><span class="w"> </span><span class="l">Secure Deployment</span><span class="w">
 </span></span></span><span class="line"><span class="cl"><span class="w">
@@ -935,7 +935,7 @@ Than what, exactly? Than not getting breached? Than keeping your certification? 
 
 
 
-<h2 id="setting-up-the-approval-gate"><a href="/posts/continuous-deployment-security-gates/#setting-up-the-approval-gate" title="Setting Up the Approval Gate">Setting Up the Approval Gate</a></h2>
+<h2 id="setting-up-the-approval-gate"><a href="https://daily-devops.net/posts/continuous-deployment-security-gates/#setting-up-the-approval-gate" title="Setting Up the Approval Gate">Setting Up the Approval Gate</a></h2>
 <p>That <code>environment: production</code> line is where the magic happens. Here&rsquo;s how to configure it:</p>
 <ol>
 <li><strong>Repository Settings → Environments → Create &ldquo;production&rdquo;</strong></li>
@@ -953,7 +953,7 @@ Than what, exactly? Than not getting breached? Than keeping your certification? 
 
 
 
-<h2 id="the-evidence-trail-for-when-auditors-come-knocking"><a href="/posts/continuous-deployment-security-gates/#the-evidence-trail-for-when-auditors-come-knocking" title="The Evidence Trail (For When Auditors Come Knocking)">The Evidence Trail (For When Auditors Come Knocking)</a></h2>
+<h2 id="the-evidence-trail-for-when-auditors-come-knocking"><a href="https://daily-devops.net/posts/continuous-deployment-security-gates/#the-evidence-trail-for-when-auditors-come-knocking" title="The Evidence Trail (For When Auditors Come Knocking)">The Evidence Trail (For When Auditors Come Knocking)</a></h2>
 <p>Auditors don&rsquo;t care about your intentions. They want proof. With this setup, you automatically generate:</p>
 <ul>
 <li><strong>Test execution logs</strong>: Every workflow run shows what tests ran and whether they passed</li>
@@ -967,12 +967,12 @@ Than what, exactly? Than not getting breached? Than keeping your certification? 
 
 
 
-<h2 id="ways-teams-screw-this-up"><a href="/posts/continuous-deployment-security-gates/#ways-teams-screw-this-up" title="Ways Teams Screw This Up">Ways Teams Screw This Up</a></h2>
+<h2 id="ways-teams-screw-this-up"><a href="https://daily-devops.net/posts/continuous-deployment-security-gates/#ways-teams-screw-this-up" title="Ways Teams Screw This Up">Ways Teams Screw This Up</a></h2>
 
 
 
 
-<h3 id="the-continue-on-error-trap"><a href="/posts/continuous-deployment-security-gates/#the-continue-on-error-trap" title="The &ldquo;continue-on-error&rdquo; Trap">The &ldquo;continue-on-error&rdquo; Trap</a></h3>
+<h3 id="the-continue-on-error-trap"><a href="https://daily-devops.net/posts/continuous-deployment-security-gates/#the-continue-on-error-trap" title="The &ldquo;continue-on-error&rdquo; Trap">The &ldquo;continue-on-error&rdquo; Trap</a></h3>
 <div class="highlight"><pre tabindex="0" class="chroma"><code class="language-yaml" data-lang="yaml"><span class="line"><span class="cl"><span class="c"># WRONG: Continuing on error defeats the entire purpose</span><span class="w">
 </span></span></span><span class="line"><span class="cl">- <span class="nt">name</span><span class="p">:</span><span class="w"> </span><span class="l">Security scan</span><span class="w">
 </span></span></span><span class="line"><span class="cl"><span class="w">  </span><span class="nt">run</span><span class="p">:</span><span class="w"> </span><span class="l">npm audit</span><span class="w">
@@ -983,7 +983,7 @@ Than what, exactly? Than not getting breached? Than keeping your certification? 
 
 
 
-<h3 id="accidentally-logging-secrets"><a href="/posts/continuous-deployment-security-gates/#accidentally-logging-secrets" title="Accidentally Logging Secrets">Accidentally Logging Secrets</a></h3>
+<h3 id="accidentally-logging-secrets"><a href="https://daily-devops.net/posts/continuous-deployment-security-gates/#accidentally-logging-secrets" title="Accidentally Logging Secrets">Accidentally Logging Secrets</a></h3>
 <div class="highlight"><pre tabindex="0" class="chroma"><code class="language-yaml" data-lang="yaml"><span class="line"><span class="cl"><span class="c"># WRONG: Secrets in environment variables are still visible in logs if misused</span><span class="w">
 </span></span></span><span class="line"><span class="cl">- <span class="nt">name</span><span class="p">:</span><span class="w"> </span><span class="l">Deploy</span><span class="w">
 </span></span></span><span class="line"><span class="cl"><span class="w">  </span><span class="nt">env</span><span class="p">:</span><span class="w">
@@ -999,14 +999,14 @@ Than what, exactly? Than not getting breached? Than keeping your certification? 
 
 
 
-<h3 id="no-rollback-plan"><a href="/posts/continuous-deployment-security-gates/#no-rollback-plan" title="No Rollback Plan">No Rollback Plan</a></h3>
+<h3 id="no-rollback-plan"><a href="https://daily-devops.net/posts/continuous-deployment-security-gates/#no-rollback-plan" title="No Rollback Plan">No Rollback Plan</a></h3>
 <p>You deployed. It&rsquo;s broken. Now what? If your answer is &ldquo;panic,&rdquo; you&rsquo;ve already failed.</p>
 <p>Every production deployment needs a rollback strategy. Ideally automated—health check fails, previous version gets redeployed. At minimum, documented and tested.</p>
 
 
 
 
-<h3 id="deploying-from-random-branches"><a href="/posts/continuous-deployment-security-gates/#deploying-from-random-branches" title="Deploying from Random Branches">Deploying from Random Branches</a></h3>
+<h3 id="deploying-from-random-branches"><a href="https://daily-devops.net/posts/continuous-deployment-security-gates/#deploying-from-random-branches" title="Deploying from Random Branches">Deploying from Random Branches</a></h3>
 <div class="highlight"><pre tabindex="0" class="chroma"><code class="language-yaml" data-lang="yaml"><span class="line"><span class="cl"><span class="c"># WRONG: Any branch can deploy to production</span><span class="w">
 </span></span></span><span class="line"><span class="cl"><span class="nt">on</span><span class="p">:</span><span class="w">
 </span></span></span><span class="line"><span class="cl"><span class="w">  </span><span class="nt">push</span><span class="p">:</span><span class="w">
@@ -1017,13 +1017,13 @@ Than what, exactly? Than not getting breached? Than keeping your certification? 
 
 
 
-<h2 id="going-further-because-compliance-is-the-floor-not-the-ceiling"><a href="/posts/continuous-deployment-security-gates/#going-further-because-compliance-is-the-floor-not-the-ceiling" title="Going Further (Because Compliance Is the Floor, Not the Ceiling)">Going Further (Because Compliance Is the Floor, Not the Ceiling)</a></h2>
+<h2 id="going-further-because-compliance-is-the-floor-not-the-ceiling"><a href="https://daily-devops.net/posts/continuous-deployment-security-gates/#going-further-because-compliance-is-the-floor-not-the-ceiling" title="Going Further (Because Compliance Is the Floor, Not the Ceiling)">Going Further (Because Compliance Is the Floor, Not the Ceiling)</a></h2>
 <p>The workflow above is the minimum. Here&rsquo;s how to make it actually effective:</p>
 
 
 
 
-<h3 id="fail-on-real-thresholds"><a href="/posts/continuous-deployment-security-gates/#fail-on-real-thresholds" title="Fail on Real Thresholds">Fail on Real Thresholds</a></h3>
+<h3 id="fail-on-real-thresholds"><a href="https://daily-devops.net/posts/continuous-deployment-security-gates/#fail-on-real-thresholds" title="Fail on Real Thresholds">Fail on Real Thresholds</a></h3>
 <ul>
 <li><strong>Code coverage:</strong> 70% minimum. Below that, you&rsquo;re guessing whether code works.</li>
 <li><strong>SAST severity:</strong> Block on critical and high. Medium can be warnings.</li>
@@ -1034,7 +1034,7 @@ Than what, exactly? Than not getting breached? Than keeping your certification? 
 
 
 
-<h3 id="catch-problems-earlier"><a href="/posts/continuous-deployment-security-gates/#catch-problems-earlier" title="Catch Problems Earlier">Catch Problems Earlier</a></h3>
+<h3 id="catch-problems-earlier"><a href="https://daily-devops.net/posts/continuous-deployment-security-gates/#catch-problems-earlier" title="Catch Problems Earlier">Catch Problems Earlier</a></h3>
 <p>Security gates at deployment time are good. Security gates at commit time are better:</p>
 <ul>
 <li>Pre-commit hooks for secrets detection (find them before they hit the repo)</li>
@@ -1045,7 +1045,7 @@ Than what, exactly? Than not getting breached? Than keeping your certification? 
 
 
 
-<h3 id="handle-exceptions-properly"><a href="/posts/continuous-deployment-security-gates/#handle-exceptions-properly" title="Handle Exceptions Properly">Handle Exceptions Properly</a></h3>
+<h3 id="handle-exceptions-properly"><a href="https://daily-devops.net/posts/continuous-deployment-security-gates/#handle-exceptions-properly" title="Handle Exceptions Properly">Handle Exceptions Properly</a></h3>
 <p>Sometimes you genuinely need to deploy with a known medium-severity issue. That&rsquo;s fine—but document it:</p>
 <ul>
 <li>Written justification (why this can&rsquo;t wait)</li>
@@ -1058,7 +1058,7 @@ Than what, exactly? Than not getting breached? Than keeping your certification? 
 
 
 
-<h2 id="stop-making-excuses"><a href="/posts/continuous-deployment-security-gates/#stop-making-excuses" title="Stop Making Excuses">Stop Making Excuses</a></h2>
+<h2 id="stop-making-excuses"><a href="https://daily-devops.net/posts/continuous-deployment-security-gates/#stop-making-excuses" title="Stop Making Excuses">Stop Making Excuses</a></h2>
 <p>The workflow I showed you isn&rsquo;t complicated. It&rsquo;s maybe 70 lines of YAML. Copy it, adapt it to your stack, enforce it.</p>
 <p>What&rsquo;s hard isn&rsquo;t the technical implementation. What&rsquo;s hard is the discipline to keep the gates closed when someone with a title says &ldquo;we need to ship NOW.&rdquo;</p>
 <p>But here&rsquo;s what I&rsquo;ve learned from 15 years of watching deployments go wrong: <strong>the shortcuts always cost more than the delay</strong>. The security scan you skipped catches the vulnerability that gets exploited. The approval you bypassed would have noticed the breaking change. The rollback you didn&rsquo;t plan for becomes a 3 AM incident.</p>
