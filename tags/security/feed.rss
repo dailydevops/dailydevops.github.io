@@ -10,7 +10,7 @@
     <description>Recent content in Application and Infrastructure Security on Daily DevOps &amp; .NET</description>
     <language>en</language>
     <copyright>© 2026 Daily DevOps &amp; .NET</copyright>
-    <lastBuildDate>Tue, 29 Dec 2026 20:44:56 +0000</lastBuildDate>
+    <lastBuildDate>Tue, 29 Dec 2026 21:11:08 +0000</lastBuildDate>
     <image>
       <url>https://daily-devops.net/images/logo_hu_4860a83d35cb068.png</url>
       <title>Application and Infrastructure Security on Daily DevOps &amp; .NET</title>
@@ -3723,7 +3723,7 @@ Team enabled TDE on new databases but missed enabling on restored databases. Com
 <ol>
 <li><strong>In CI/CD:</strong> After building and scanning an image, sign it using Notation</li>
 <li><strong>In ACR:</strong> Store signatures alongside the image</li>
-<li><strong>In AKS:</strong> Use Azure Policy or admission controllers (OPA Gatekeeper, Kyverno) to verify signatures before allowing pod creation</li>
+<li><strong>In AKS:</strong> Use Azure Policy or admission controllers (OPA Gatekeeper with Ratify, or Kyverno) to verify signatures before allowing pod creation</li>
 </ol>
 
 
@@ -3821,10 +3821,9 @@ Team enabled TDE on new databases but missed enabling on restored databases. Com
 </span></span></span><span class="line"><span class="cl"><span class="c1">
 </span></span></span><span class="line"><span class="cl"><span class="c1"># Link DNS zone to VNet
 </span></span></span><span class="line"><span class="cl"><span class="kr">resource</span> <span class="s2">&#34;azurerm_private_dns_zone_virtual_network_link&#34;</span> <span class="s2">&#34;acr&#34;</span> <span class="p">{</span>
-</span></span><span class="line"><span class="cl">  <span class="na">name</span>                  <span class="o">=</span> <span class="s2">&#34;acr-dns-link&#34;</span>
-</span></span><span class="line"><span class="cl">  <span class="nx">resource_group_name</span>   <span class="o">=</span> <span class="nx">azurerm_resource_group</span><span class="p">.</span><span class="nx">rg</span><span class="p">.</span><span class="nx">name</span>
-</span></span><span class="line"><span class="cl">  <span class="nx">private_dns_zone_name</span> <span class="o">=</span> <span class="nx">azurerm_private_dns_zone</span><span class="p">.</span><span class="nx">acr</span><span class="p">.</span><span class="nx">name</span>
-</span></span><span class="line"><span class="cl">  <span class="nx">virtual_network_id</span>    <span class="o">=</span> <span class="nx">azurerm_virtual_network</span><span class="p">.</span><span class="nx">vnet</span><span class="p">.</span><span class="nx">id</span>
+</span></span><span class="line"><span class="cl">  <span class="na">name</span>                <span class="o">=</span> <span class="s2">&#34;acr-dns-link&#34;</span>
+</span></span><span class="line"><span class="cl">  <span class="nx">private_dns_zone_id</span> <span class="o">=</span> <span class="nx">azurerm_private_dns_zone</span><span class="p">.</span><span class="nx">acr</span><span class="p">.</span><span class="nx">id</span>
+</span></span><span class="line"><span class="cl">  <span class="nx">virtual_network_id</span>  <span class="o">=</span> <span class="nx">azurerm_virtual_network</span><span class="p">.</span><span class="nx">vnet</span><span class="p">.</span><span class="nx">id</span>
 </span></span><span class="line"><span class="cl"><span class="p">}</span>
 </span></span></code></pre></div><p>With this configuration:</p>
 <ol>
@@ -3845,7 +3844,7 @@ Team enabled TDE on new databases but missed enabling on restored databases. Com
 
 <h3 id="opa-gatekeeper-for-image-source-enforcement"><a href="https://daily-devops.net/posts/container-registry-image-security-aks/#opa-gatekeeper-for-image-source-enforcement" title="OPA Gatekeeper for Image Source Enforcement">OPA Gatekeeper for Image Source Enforcement</a></h3>
 <p>Open Policy Agent (OPA) Gatekeeper is a common admission controller for policy enforcement in Kubernetes. The following example enforces that workloads only pull images from approved registries. It does not verify cryptographic signatures by itself:</p>
-<div class="highlight"><pre tabindex="0" class="chroma"><code class="language-yaml" data-lang="yaml"><span class="line"><span class="cl"><span class="c"># Gatekeeper ConstraintTemplate for image signature verification</span><span class="w">
+<div class="highlight"><pre tabindex="0" class="chroma"><code class="language-yaml" data-lang="yaml"><span class="line"><span class="cl"><span class="c"># Gatekeeper ConstraintTemplate for allowed image registries</span><span class="w">
 </span></span></span><span class="line"><span class="cl"><span class="nt">apiVersion</span><span class="p">:</span><span class="w"> </span><span class="l">templates.gatekeeper.sh/v1</span><span class="w">
 </span></span></span><span class="line"><span class="cl"><span class="nt">kind</span><span class="p">:</span><span class="w"> </span><span class="l">ConstraintTemplate</span><span class="w">
 </span></span></span><span class="line"><span class="cl"><span class="nt">metadata</span><span class="p">:</span><span class="w">
@@ -3869,7 +3868,7 @@ Team enabled TDE on new databases but missed enabling on restored databases. Com
 </span></span></span><span class="line"><span class="cl"><span class="sd">        package acrverifiedimages
 </span></span></span><span class="line"><span class="cl"><span class="sd">
 </span></span></span><span class="line"><span class="cl"><span class="sd">        violation[{&#34;msg&#34;: msg}] {
-</span></span></span><span class="line"><span class="cl"><span class="sd">          container := input.review.object.spec.containers[_]
+</span></span></span><span class="line"><span class="cl"><span class="sd">          input_containers[container]
 </span></span></span><span class="line"><span class="cl"><span class="sd">          not registry_allowed(container.image)
 </span></span></span><span class="line"><span class="cl"><span class="sd">          msg := sprintf(&#34;Container image &#39;%v&#39; is not from an allowed registry&#34;, [container.image])
 </span></span></span><span class="line"><span class="cl"><span class="sd">        }
@@ -3877,8 +3876,13 @@ Team enabled TDE on new databases but missed enabling on restored databases. Com
 </span></span></span><span class="line"><span class="cl"><span class="sd">        registry_allowed(image) {
 </span></span></span><span class="line"><span class="cl"><span class="sd">          allowed := input.parameters.allowedRegistries[_]
 </span></span></span><span class="line"><span class="cl"><span class="sd">          startswith(image, allowed)
-</span></span></span><span class="line"><span class="cl"><span class="sd">        }</span><span class="w">
-</span></span></span><span class="line"><span class="cl"><span class="c"># Constraint to enforce ACR-only images</span><span class="w">
+</span></span></span><span class="line"><span class="cl"><span class="sd">        }
+</span></span></span><span class="line"><span class="cl"><span class="sd">
+</span></span></span><span class="line"><span class="cl"><span class="sd">        input_containers[c] { c := input.review.object.spec.containers[_] }
+</span></span></span><span class="line"><span class="cl"><span class="sd">        input_containers[c] { c := input.review.object.spec.initContainers[_] }
+</span></span></span><span class="line"><span class="cl"><span class="sd">        input_containers[c] { c := input.review.object.spec.ephemeralContainers[_] }</span><span class="w">
+</span></span></span></code></pre></div><p>The constraint is a separate manifest:</p>
+<div class="highlight"><pre tabindex="0" class="chroma"><code class="language-yaml" data-lang="yaml"><span class="line"><span class="cl"><span class="c"># Constraint to enforce ACR-only images</span><span class="w">
 </span></span></span><span class="line"><span class="cl"><span class="nt">apiVersion</span><span class="p">:</span><span class="w"> </span><span class="l">constraints.gatekeeper.sh/v1beta1</span><span class="w">
 </span></span></span><span class="line"><span class="cl"><span class="nt">kind</span><span class="p">:</span><span class="w"> </span><span class="l">AcrVerifiedImages</span><span class="w">
 </span></span></span><span class="line"><span class="cl"><span class="nt">metadata</span><span class="p">:</span><span class="w">
@@ -3935,7 +3939,7 @@ Team enabled TDE on new databases but missed enabling on restored databases. Com
 <p><strong>Single-region workloads:</strong> No replication needed. Keep it simple.</p>
 <p><strong>Multi-region with low traffic:</strong> Geo-replication provides good balance between availability and cost.</p>
 <p><strong>Multi-region with high traffic or strict latency requirements:</strong> Consider dedicated ACR instances per region with automated image promotion pipelines. This gives you more control over what images are available in each region and when they&rsquo;re promoted.</p>
-<p><strong>Disaster recovery:</strong> Geo-replication is not a backup strategy. If an image is accidentally deleted, it&rsquo;s deleted from all replicas. Implement immutability policies (supported in ACR Premium) to prevent accidental deletion of critical images.</p>
+<p><strong>Disaster recovery:</strong> Geo-replication is not a backup strategy. If an image is accidentally deleted, it&rsquo;s deleted from all replicas. Lock critical images (<code>az acr repository update --name &lt;registry&gt; --image &lt;image&gt;:&lt;tag&gt; --delete-enabled false</code>) to prevent accidental deletion of critical images.</p>
 
 
 
@@ -3943,7 +3947,7 @@ Team enabled TDE on new databases but missed enabling on restored databases. Com
 <h2 id="practical-implementation-checklist"><a href="https://daily-devops.net/posts/container-registry-image-security-aks/#practical-implementation-checklist" title="Practical Implementation Checklist">Practical Implementation Checklist</a></h2>
 <p>If you&rsquo;re implementing ACR security for an existing AKS deployment, here&rsquo;s the order of operations I&rsquo;d recommend:</p>
 <ol>
-<li><strong>Enable Microsoft Defender for Containers</strong> on your ACR instance (quick win, no code changes)</li>
+<li><strong>Enable Microsoft Defender for Containers</strong> on the subscription of your ACR instance (quick win, no code changes)</li>
 <li><strong>Set up RBAC</strong> to limit who can push/pull images (reduces blast radius)</li>
 <li><strong>Integrate Trivy or equivalent scanning</strong> into your CI/CD pipeline (prevents new vulnerabilities from entering the registry)</li>
 <li><strong>Configure private endpoints</strong> if your workloads are in a VNet (reduces attack surface)</li>
@@ -7695,7 +7699,7 @@ I’ve reviewed dozens of ASP.NET Core apps that authenticate flawlessly — the
 <p><strong>When not to use them:</strong></p>
 <ul>
 <li>Workloads need Azure resource access—layer Workload Identity Federation on top</li>
-<li>Cross-cluster identity is required—service accounts are cluster-scoped</li>
+<li>Cross-cluster identity is required—service accounts belong to one namespace in one cluster</li>
 </ul>
 
 
@@ -7711,8 +7715,8 @@ I’ve reviewed dozens of ASP.NET Core apps that authenticate flawlessly — the
 <p>Kubernetes RBAC controls access to Kubernetes API resources. This includes pods, services, deployments, config maps, and secrets. Permissions are scoped to namespaces or cluster-wide, defined through roles and role bindings.</p>
 <p><strong>Common failures:</strong></p>
 <ul>
-<li>Service account lacks permission to read secrets it needs to mount</li>
-<li>Deployment controller can&rsquo;t create pods because the service account is missing <code>pods/create</code> permissions</li>
+<li>Service account lacks permission to read secrets that the workload queries through the Kubernetes API</li>
+<li>Custom operator can&rsquo;t create pods because its service account is missing the <code>create</code> verb on <code>pods</code></li>
 <li>Monitoring workload can&rsquo;t list nodes because it&rsquo;s assigned a namespace-scoped role instead of a cluster role</li>
 </ul>
 <p><strong>Validation:</strong></p>
@@ -7735,7 +7739,7 @@ I’ve reviewed dozens of ASP.NET Core apps that authenticate flawlessly — the
 </ul>
 <p><strong>Validation:</strong></p>
 <div class="highlight"><pre tabindex="0" class="chroma"><code class="language-bash" data-lang="bash"><span class="line"><span class="cl"><span class="c1"># List role assignments for a managed identity</span>
-</span></span><span class="line"><span class="cl">az role assignment list --assignee &lt;managed-identity-client-id&gt; --output table
+</span></span><span class="line"><span class="cl">az role assignment list --assignee &lt;managed-identity-client-id&gt; --all --output table
 </span></span><span class="line"><span class="cl">
 </span></span><span class="line"><span class="cl"><span class="c1"># Verify specific permission</span>
 </span></span><span class="line"><span class="cl">az role assignment list --assignee &lt;managed-identity-client-id&gt; <span class="se">\
@@ -7745,7 +7749,7 @@ I’ve reviewed dozens of ASP.NET Core apps that authenticate flawlessly — the
 
 
 <h3 id="layer-3-azure-ad-permissions"><a href="https://daily-devops.net/posts/pod-identity-access-control-aks/#layer-3-azure-ad-permissions" title="Layer 3: Azure AD permissions">Layer 3: Azure AD permissions</a></h3>
-<p>Some Azure services require Azure AD directory permissions in addition to Azure RBAC. Microsoft Graph API calls, reading Azure AD groups, and certain Key Vault operations require directory-level permissions that aren&rsquo;t managed through RBAC.</p>
+<p>Some Azure services require Azure AD directory permissions in addition to Azure RBAC. Microsoft Graph API calls and reading Azure AD groups require directory-level permissions that aren&rsquo;t managed through RBAC.</p>
 <p><strong>Common failures:</strong></p>
 <ul>
 <li>Workload can authenticate to Azure AD but can&rsquo;t call Graph API—missing <code>User.Read.All</code> directory permission</li>
@@ -7770,7 +7774,7 @@ I’ve reviewed dozens of ASP.NET Core apps that authenticate flawlessly — the
 
 <h3 id="over-permissioned-service-principals"><a href="https://daily-devops.net/posts/pod-identity-access-control-aks/#over-permissioned-service-principals" title="Over-permissioned service principals">Over-permissioned service principals</a></h3>
 <p>Teams often grant broad permissions to simplify initial setup, then never revisit those permissions. A workload that only needs to read from one storage container ends up with <code>Contributor</code> on the entire subscription.</p>
-<p><strong>Mitigation:</strong> Start with minimal permissions. Grant access to specific resources, not resource groups or subscriptions. Use managed identities with RBAC roles scoped to individual blobs, queues, or Key Vault secrets rather than blanket <code>Contributor</code> or <code>Owner</code> roles.</p>
+<p><strong>Mitigation:</strong> Start with minimal permissions. Grant access to specific resources, not resource groups or subscriptions. Use managed identities with RBAC roles scoped to individual blob containers, queues, or Key Vault secrets rather than blanket <code>Contributor</code> or <code>Owner</code> roles.</p>
 
 
 
@@ -7830,7 +7834,19 @@ I’ve reviewed dozens of ASP.NET Core apps that authenticate flawlessly — the
 </span></span><span class="line"><span class="cl">  <span class="nb">exit</span> <span class="m">1</span>
 </span></span><span class="line"><span class="cl"><span class="k">fi</span>
 </span></span><span class="line"><span class="cl">
-</span></span><span class="line"><span class="cl"><span class="c1"># 3. Verify Azure role assignment</span>
+</span></span><span class="line"><span class="cl"><span class="c1"># 3. Verify federated credential for this service account</span>
+</span></span><span class="line"><span class="cl"><span class="nv">FEDERATION_COUNT</span><span class="o">=</span><span class="k">$(</span>az identity federated-credential list <span class="se">\
+</span></span></span><span class="line"><span class="cl">  --identity-name &lt;identity-name&gt; <span class="se">\
+</span></span></span><span class="line"><span class="cl">  --resource-group &lt;rg&gt; <span class="se">\
+</span></span></span><span class="line"><span class="cl">  --query <span class="s2">&#34;[?subject==&#39;system:serviceaccount:</span><span class="nv">$NAMESPACE</span><span class="s2">:</span><span class="nv">$SERVICE_ACCOUNT</span><span class="s2">&#39;] | length(@)&#34;</span> <span class="se">\
+</span></span></span><span class="line"><span class="cl">  --output tsv<span class="k">)</span>
+</span></span><span class="line"><span class="cl">
+</span></span><span class="line"><span class="cl"><span class="k">if</span> <span class="o">[</span> <span class="s2">&#34;</span><span class="nv">$FEDERATION_COUNT</span><span class="s2">&#34;</span> -eq <span class="s2">&#34;0&#34;</span> <span class="o">]</span><span class="p">;</span> <span class="k">then</span>
+</span></span><span class="line"><span class="cl">  <span class="nb">echo</span> <span class="s2">&#34;ERROR: Missing federated credential&#34;</span>
+</span></span><span class="line"><span class="cl">  <span class="nb">exit</span> <span class="m">1</span>
+</span></span><span class="line"><span class="cl"><span class="k">fi</span>
+</span></span><span class="line"><span class="cl">
+</span></span><span class="line"><span class="cl"><span class="c1"># 4. Verify Azure role assignment</span>
 </span></span><span class="line"><span class="cl"><span class="nv">ROLE_COUNT</span><span class="o">=</span><span class="k">$(</span>az role assignment list <span class="se">\
 </span></span></span><span class="line"><span class="cl">  --assignee <span class="nv">$MANAGED_IDENTITY_CLIENT_ID</span> <span class="se">\
 </span></span></span><span class="line"><span class="cl">  --scope <span class="nv">$STORAGE_ACCOUNT_ID</span> <span class="se">\
@@ -7917,12 +7933,11 @@ I’ve reviewed dozens of ASP.NET Core apps that authenticate flawlessly — the
 </span></span></span><span class="line"><span class="cl"><span class="c1">
 </span></span></span><span class="line"><span class="cl"><span class="c1"># Federated credential linking Kubernetes SA to Azure identity
 </span></span></span><span class="line"><span class="cl"><span class="kr">resource</span> <span class="s2">&#34;azurerm_federated_identity_credential&#34;</span> <span class="s2">&#34;storage_reader&#34;</span> <span class="p">{</span>
-</span></span><span class="line"><span class="cl">  <span class="na">name</span>                <span class="o">=</span> <span class="s2">&#34;storage-reader-federation&#34;</span>
-</span></span><span class="line"><span class="cl">  <span class="nx">resource_group_name</span> <span class="o">=</span> <span class="nx">azurerm_resource_group</span><span class="p">.</span><span class="nx">aks</span><span class="p">.</span><span class="nx">name</span>
-</span></span><span class="line"><span class="cl">  <span class="nx">parent_id</span>           <span class="o">=</span> <span class="nx">azurerm_user_assigned_identity</span><span class="p">.</span><span class="nx">storage_reader</span><span class="p">.</span><span class="nx">id</span>
-</span></span><span class="line"><span class="cl">  <span class="nx">audience</span>            <span class="o">=</span> <span class="p">[</span><span class="s2">&#34;api://AzureADTokenExchange&#34;</span><span class="p">]</span>
-</span></span><span class="line"><span class="cl">  <span class="nx">issuer</span>              <span class="o">=</span> <span class="nx">azurerm_kubernetes_cluster</span><span class="p">.</span><span class="nx">aks</span><span class="p">.</span><span class="nx">oidc_issuer_url</span>
-</span></span><span class="line"><span class="cl">  <span class="nx">subject</span>             <span class="o">=</span> <span class="s2">&#34;system:serviceaccount:production:storage-reader&#34;</span>
+</span></span><span class="line"><span class="cl">  <span class="na">name</span>                      <span class="o">=</span> <span class="s2">&#34;storage-reader-federation&#34;</span>
+</span></span><span class="line"><span class="cl">  <span class="nx">user_assigned_identity_id</span> <span class="o">=</span> <span class="nx">azurerm_user_assigned_identity</span><span class="p">.</span><span class="nx">storage_reader</span><span class="p">.</span><span class="nx">id</span>
+</span></span><span class="line"><span class="cl">  <span class="nx">audience</span>                  <span class="o">=</span> <span class="p">[</span><span class="s2">&#34;api://AzureADTokenExchange&#34;</span><span class="p">]</span>
+</span></span><span class="line"><span class="cl">  <span class="nx">issuer</span>                    <span class="o">=</span> <span class="nx">azurerm_kubernetes_cluster</span><span class="p">.</span><span class="nx">aks</span><span class="p">.</span><span class="nx">oidc_issuer_url</span>
+</span></span><span class="line"><span class="cl">  <span class="nx">subject</span>                   <span class="o">=</span> <span class="s2">&#34;system:serviceaccount:production:storage-reader&#34;</span>
 </span></span><span class="line"><span class="cl"><span class="p">}</span><span class="c1">
 </span></span></span><span class="line"><span class="cl"><span class="c1">
 </span></span></span><span class="line"><span class="cl"><span class="c1"># Grant Storage Blob Data Reader to the identity
@@ -7934,7 +7949,7 @@ I’ve reviewed dozens of ASP.NET Core apps that authenticate flawlessly — the
 </span></span></code></pre></div><p><strong>Critical details:</strong></p>
 <ul>
 <li><code>audience</code> must be <code>[&quot;api://AzureADTokenExchange&quot;]</code> for Workload Identity</li>
-<li><code>issuer</code> must match the AKS cluster&rsquo;s OIDC issuer URL exactly</li>
+<li><code>issuer</code> must match the AKS cluster&rsquo;s OIDC issuer URL exactly, and the cluster needs <code>oidc_issuer_enabled = true</code> and <code>workload_identity_enabled = true</code></li>
 <li><code>subject</code> format is <code>system:serviceaccount:NAMESPACE:SERVICE_ACCOUNT_NAME</code></li>
 <li>Role assignment scope should be as narrow as possible—specific storage account, not resource group</li>
 </ul>

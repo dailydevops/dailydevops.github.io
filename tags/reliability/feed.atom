@@ -5,7 +5,7 @@
   <link href="https://daily-devops.net/tags/reliability/feed.atom" rel="self" type="application/atom+xml"/>
   <link href="https://daily-devops.net/tags/reliability/" rel="alternate" type="text/html"/>
   <id>https://daily-devops.net/tags/reliability/feed.atom</id>
-  <updated>2026-12-29T19:18:07+01:00</updated>
+  <updated>2026-12-29T22:09:01+01:00</updated>
   <icon>https://daily-devops.net/images/logo_hu_efe31aa741c829b7.png</icon>
   <logo>https://daily-devops.net/images/logo_hu_efe31aa741c829b7.png</logo>
   <rights>© 2026 Daily DevOps &amp; .NET</rights>
@@ -14,7 +14,7 @@
     <link href="https://daily-devops.net/posts/disaster-recovery-business-continuity-aks/" rel="alternate" type="text/html"/>
     <id>https://daily-devops.net/posts/disaster-recovery-business-continuity-aks/</id>
     <published>2026-03-11T17:00:00+01:00</published>
-    <updated>2026-12-29T19:18:07+01:00</updated>
+    <updated>2026-12-29T22:09:01+01:00</updated>
     <summary>AKS outages happen. Build a tested DR plan with Velero, realistic RTO/RPO targets, and multi-region failover steps your team can run under pressure.</summary>
     <author>
       <name>Jendrik Brack</name><email>jendrik@daily-devops.net</email>
@@ -87,15 +87,16 @@
 
 
 <h3 id="how-velero-works"><a href="https://daily-devops.net/posts/disaster-recovery-business-continuity-aks/#how-velero-works" title="How Velero works">How Velero works</a></h3>
-<p>Velero operates in two phases: backup and restore. During backup, Velero queries the Kubernetes API for resources matching your backup selectors, serializes those resources to JSON, and uploads the result to cloud object storage (Azure Blob Storage for AKS). For persistent volumes, Velero triggers volume snapshots using Azure Disk snapshots or uses Restic to perform file-level backups.</p>
-<p>During restore, Velero downloads the backup manifest, applies resources to the target cluster, and restores persistent volume data from snapshots or Restic archives. Velero handles dependency ordering and namespace mapping automatically.</p>
+<p>Velero operates in two phases: backup and restore. During backup, Velero queries the Kubernetes API for resources matching your backup selectors, serializes those resources to JSON, and uploads the result to cloud object storage (Azure Blob Storage for AKS). For persistent volumes, Velero triggers volume snapshots using Azure Disk snapshots or uses its node agent with Kopia to perform file-level backups.</p>
+<p>During restore, Velero downloads the backup manifest, applies resources to the target cluster, and restores persistent volume data from snapshots or the Kopia repository. Velero handles dependency ordering and namespace mapping automatically.</p>
 
 
 
 
 <h3 id="backup-scheduling-and-retention"><a href="https://daily-devops.net/posts/disaster-recovery-business-continuity-aks/#backup-scheduling-and-retention" title="Backup scheduling and retention">Backup scheduling and retention</a></h3>
 <p>Production backup strategies require automated scheduling and retention policies. Velero supports cron-based schedules and configurable retention windows.</p>
-<div class="highlight"><pre tabindex="0" class="chroma"><code class="language-yaml" data-lang="yaml"><span class="line"><span class="cl"><span class="c"># Velero backup schedule - Helm values</span><span class="w">
+<div class="highlight"><pre tabindex="0" class="chroma"><code class="language-yaml" data-lang="yaml"><span class="line"><span class="cl"><span class="c"># Velero backup schedule - Helm values for a wrapper chart with velero as a dependency</span><span class="w">
+</span></span></span><span class="line"><span class="cl"><span class="c"># (drop the top-level velero: key when you install the velero chart directly)</span><span class="w">
 </span></span></span><span class="line"><span class="cl"><span class="nt">velero</span><span class="p">:</span><span class="w">
 </span></span></span><span class="line"><span class="cl"><span class="w">  </span><span class="nt">schedules</span><span class="p">:</span><span class="w">
 </span></span></span><span class="line"><span class="cl"><span class="w">    </span><span class="nt">daily</span><span class="p">:</span><span class="w">
@@ -130,10 +131,10 @@
 </span></span><span class="line"><span class="cl">
 </span></span><span class="line"><span class="cl"><span class="kr">resource</span> <span class="s2">&#34;azurerm_storage_container&#34;</span> <span class="s2">&#34;velero&#34;</span> <span class="p">{</span>
 </span></span><span class="line"><span class="cl">  <span class="na">name</span>                  <span class="o">=</span> <span class="s2">&#34;velero&#34;</span>
-</span></span><span class="line"><span class="cl">  <span class="nx">storage_account_name</span>  <span class="o">=</span> <span class="nx">azurerm_storage_account</span><span class="p">.</span><span class="nx">velero</span><span class="p">.</span><span class="nx">name</span>
+</span></span><span class="line"><span class="cl">  <span class="nx">storage_account_id</span>    <span class="o">=</span> <span class="nx">azurerm_storage_account</span><span class="p">.</span><span class="nx">velero</span><span class="p">.</span><span class="nx">id</span>
 </span></span><span class="line"><span class="cl">  <span class="nx">container_access_type</span> <span class="o">=</span> <span class="s2">&#34;private&#34;</span>
 </span></span><span class="line"><span class="cl"><span class="p">}</span>
-</span></span></code></pre></div><p>Then install Velero with Helm and pass only four required values: provider (<code>azure</code>), storage account name, blob container name, and resource group. Keep advanced tuning for later once backups and restores are stable.</p>
+</span></span></code></pre></div><p>Then install Velero with Helm and pass four site-specific values: provider (<code>azure</code>), storage account name, blob container name, and resource group. You also have to supply the <code>velero-plugin-for-microsoft-azure</code> init container and Azure credentials, because the chart ships neither. Keep advanced tuning for later once backups and restores are stable.</p>
 
 
 
@@ -176,7 +177,7 @@
 
 
 <h3 id="failover-architecture-patterns"><a href="https://daily-devops.net/posts/disaster-recovery-business-continuity-aks/#failover-architecture-patterns" title="Failover architecture patterns">Failover architecture patterns</a></h3>
-<p><strong>Active-passive:</strong> Primary region handles all traffic. Secondary region remains idle but receives regular backup replication. During failover, you restore backups to the secondary cluster and redirect traffic. Recovery time depends on backup restore speed and DNS propagation.</p>
+<p><strong>Active-passive:</strong> Primary region handles all traffic. Secondary region remains idle but receives regular backup replication. During failover, you restore backups to the secondary cluster and redirect traffic. Azure Disk snapshots stay in their source region, so restoring volumes there requires Velero&rsquo;s CSI snapshot data movement (<code>snapshotMoveData: true</code>) or file system backup. Recovery time depends on backup restore speed and DNS propagation.</p>
 <p><strong>Active-active:</strong> Both regions handle production traffic simultaneously. Application state synchronizes continuously (database replication, event streaming, or shared storage). During regional failure, traffic shifts to the remaining region. Recovery time depends on health check detection and DNS/load balancer failover speed.</p>
 <p>Active-passive costs less but requires longer recovery time. Active-active provides faster failover but doubles infrastructure cost and requires application-level state synchronization.</p>
 
@@ -199,7 +200,8 @@
 </span></span><span class="line"><span class="cl">kubectl cluster-info
 </span></span><span class="line"><span class="cl">
 </span></span><span class="line"><span class="cl"><span class="nb">echo</span> <span class="s2">&#34;2) Trigger restore from latest Velero backup&#34;</span>
-</span></span><span class="line"><span class="cl">velero restore create dr-<span class="k">$(</span>date +%Y%m%d-%H%M<span class="k">)</span> --from-backup <span class="s2">&#34;</span><span class="k">$(</span>velero backup get -o name <span class="p">|</span> tail -n1 <span class="p">|</span> cut -d/ -f2<span class="k">)</span><span class="s2">&#34;</span>
+</span></span><span class="line"><span class="cl"><span class="nv">LATEST_BACKUP</span><span class="o">=</span><span class="s2">&#34;</span><span class="k">$(</span>velero backup get -o json <span class="p">|</span> jq -r <span class="s1">&#39;[(.items // [.])[] | select(.status.phase == &#34;Completed&#34;)] | sort_by(.status.completionTimestamp) | last | .metadata.name&#39;</span><span class="k">)</span><span class="s2">&#34;</span>
+</span></span><span class="line"><span class="cl">velero restore create <span class="s2">&#34;dr-</span><span class="k">$(</span>date +%Y%m%d-%H%M<span class="k">)</span><span class="s2">&#34;</span> --from-backup <span class="s2">&#34;</span><span class="nv">$LATEST_BACKUP</span><span class="s2">&#34;</span> --wait
 </span></span><span class="line"><span class="cl">
 </span></span><span class="line"><span class="cl"><span class="nb">echo</span> <span class="s2">&#34;3) Switch Traffic Manager endpoint&#34;</span>
 </span></span><span class="line"><span class="cl">az network traffic-manager endpoint update --resource-group <span class="s2">&#34;</span><span class="nv">$TM_RG</span><span class="s2">&#34;</span> --profile-name <span class="s2">&#34;</span><span class="nv">$TM_PROFILE</span><span class="s2">&#34;</span> --name endpoint-eastus --type azureEndpoints --endpoint-status Disabled
@@ -247,7 +249,7 @@
 <li>Regional failure occurs now</li>
 <li><strong>Data loss: 2 hours</strong> (time since last backup)</li>
 </ul>
-<p>If business requirements demand 15-minute RPO, 4-hour backup intervals will not meet SLOs. You need hourly backups, application-level replication, or continuous event streaming to secondary region.</p>
+<p>If business requirements demand 15-minute RPO, 4-hour backup intervals will not meet SLOs. You need backups at least every 15 minutes, application-level replication, or continuous event streaming to secondary region.</p>
 
 
 
@@ -304,7 +306,7 @@
     <link href="https://daily-devops.net/posts/storage-architecture-stateful-workloads-aks/" rel="alternate" type="text/html"/>
     <id>https://daily-devops.net/posts/storage-architecture-stateful-workloads-aks/</id>
     <published>2026-02-04T17:00:00+01:00</published>
-    <updated>2026-12-29T19:18:07+01:00</updated>
+    <updated>2026-12-29T22:09:01+01:00</updated>
     <summary>PVC/PV patterns, Azure Disk vs Files trade-offs, Velero backup strategies, and cross-cluster replication for production stateful workloads in AKS.</summary>
     <author>
       <name>Jendrik Brack</name><email>jendrik@daily-devops.net</email>
@@ -369,10 +371,10 @@
 <li><strong>Performance:</strong> Higher latency than disks. Premium Files tier improves performance but still trails disk I/O.</li>
 <li><strong>Access:</strong> Multi-node (RWX). Multiple pods across nodes can mount the same share.</li>
 <li><strong>Use cases:</strong> Shared logs, static assets, config files, legacy apps expecting NFS.</li>
-<li><strong>Cost:</strong> Pay per storage consumed plus transactions. Transaction costs surprise teams on high-throughput workloads.</li>
+<li><strong>Cost:</strong> Standard pay-as-you-go shares bill storage consumed plus transactions; premium shares bill provisioned capacity. Transaction costs surprise teams on high-throughput workloads.</li>
 <li><strong>Regional constraints:</strong> File shares are regional, not zonal. Better for cross-zone workloads, still tied to single region.</li>
 </ul>
-<p><strong>Decision criteria:</strong> Default to Azure Disk for databases and high-IOPS apps. Use Azure Files only when RWX access or legacy NFS compatibility is required. For backup targets or archival storage, consider blob storage with CSI drivers (experimental, improving).</p>
+<p><strong>Decision criteria:</strong> Default to Azure Disk for databases and high-IOPS apps. Use Azure Files only when RWX access or legacy NFS compatibility is required. For backup targets or archival storage, consider blob storage with the Azure Blob CSI driver, which AKS supports as a managed add-on.</p>
 
 
 
@@ -387,7 +389,7 @@
 <p>Static provisioning (manually creating PVs, hoping someone claims them) creates operational overhead. <strong>Storage classes</strong> enable dynamic provisioning: Kubernetes automatically creates a PV when a PVC is submitted.</p>
 <p>AKS ships with default storage classes:</p>
 <ul>
-<li><code>default</code>: Standard HDD Azure Disk (RWO)</li>
+<li><code>default</code>: Standard SSD Azure Disk (RWO)</li>
 <li><code>managed-premium</code>: Premium SSD Azure Disk (RWO)</li>
 <li><code>azurefile</code>: Azure Files share (RWX)</li>
 <li><code>azurefile-premium</code>: Premium Azure Files share (RWX)</li>
@@ -447,7 +449,7 @@
 <li><strong>Native Azure Backup for AKS:</strong> Microsoft managed solution. Integrated with Azure Backup policies, slower restores and less granular than Velero.</li>
 <li><strong>Application-level backups (pg_dump, mongodump):</strong> Bypasses Kubernetes entirely. Lower RTO with automated restore scripts, requires custom orchestration.</li>
 </ul>
-<p><strong>Gotcha:</strong> Velero relies on Azure Disk snapshots. Disk in Zone 1, restore to cluster in Zone 2 requires cross-zone snapshot copy (not instant). Test restore procedures in non-prod clusters. A backup never restored is wishful thinking.</p>
+<p><strong>Gotcha:</strong> Velero relies on Azure Disk snapshots, which are regional. Restoring to a cluster in another region requires a cross-region snapshot copy (not instant). Within a region, Velero recreates LRS disks in their original zone, so the target cluster needs nodes in that zone. Test restore procedures in non-prod clusters. A backup never restored is wishful thinking.</p>
 
 
 
@@ -512,7 +514,7 @@ Velero backups from primary cluster, restore to secondary on failover.</p>
     <link href="https://daily-devops.net/posts/cluster-upgrades-zero-downtime-aks/" rel="alternate" type="text/html"/>
     <id>https://daily-devops.net/posts/cluster-upgrades-zero-downtime-aks/</id>
     <published>2026-01-28T17:00:00+01:00</published>
-    <updated>2026-08-03T17:24:50+02:00</updated>
+    <updated>2026-12-29T22:09:01+01:00</updated>
     <summary>Master AKS upgrades with cordon/drain mechanics, Pod Disruption Budgets, multi-node-pool rollouts, and automation for zero-downtime operations.
 </summary>
     <author>
@@ -563,11 +565,11 @@ Velero backups from primary cluster, restore to secondary on failover.</p>
 <div class="highlight"><pre tabindex="0" class="chroma"><code class="language-bash" data-lang="bash"><span class="line"><span class="cl">az aks nodepool update <span class="se">\
 </span></span></span><span class="line"><span class="cl">  --resource-group myResourceGroup <span class="se">\
 </span></span></span><span class="line"><span class="cl">  --cluster-name myAKSCluster <span class="se">\
-</span></span></span><span class="line"><span class="cl">  --name myNodePool <span class="se">\
+</span></span></span><span class="line"><span class="cl">  --name mynodepool <span class="se">\
 </span></span></span><span class="line"><span class="cl">  --max-surge 33% <span class="se">\
 </span></span></span><span class="line"><span class="cl">  --drain-timeout <span class="m">45</span> <span class="se">\
 </span></span></span><span class="line"><span class="cl">  --node-soak-duration <span class="m">5</span>
-</span></span></code></pre></div><p>The <code>--drain-timeout</code> parameter (in minutes) controls how long AKS waits for pods to terminate before force-killing them. The <code>--node-soak-duration</code> (in minutes) adds a stabilization period after each node upgrade before proceeding to the next. Microsoft recommends <code>--max-surge 33%</code> for production workloads.</p>
+</span></span></code></pre></div><p>The <code>--drain-timeout</code> parameter (in minutes) controls how long AKS waits for pods to be evicted. If it expires while pods are still running, AKS does not force-kill them: the upgrade operation stops with an error. The <code>--node-soak-duration</code> (in minutes) adds a stabilization period after each node upgrade before proceeding to the next. Microsoft recommends <code>--max-surge 33%</code> for production workloads.</p>
 <p>Manual drain remains useful for pre-maintenance validation, testing PDB configurations, or debugging eviction failures before committing to a full cluster upgrade.</p>
 
 
@@ -606,7 +608,7 @@ Velero backups from primary cluster, restore to secondary on failover.</p>
 <li>Use percentages for large replica counts: <code>minAvailable: 75%</code> for a 10-replica deployment allows up to 2-3 pods to be evicted simultaneously.</li>
 </ul>
 <p>Author tip: Before any upgrade, run <code>kubectl get pdb -A</code> and verify that no PDB has <code>ALLOWED DISRUPTIONS</code> showing zero. A PDB with zero allowed disruptions will block node drain indefinitely, and your upgrade will hang until the drain timeout expires or you manually intervene.</p>
-<p>PDBs only apply to voluntary disruptions. Node failures ignore PDBs and evict all pods immediately.</p>
+<p>PDBs only apply to voluntary disruptions. Node failures ignore PDBs: the pods on that node are down at once, and Kubernetes only replaces them elsewhere after the default toleration of five minutes.</p>
 
 
 
@@ -629,7 +631,7 @@ Velero backups from primary cluster, restore to secondary on failover.</p>
 <ul>
 <li>Set conservative PDBs that preserve quorum (for example, <code>minAvailable: 2</code> for a three-node cluster).</li>
 <li>Configure long grace periods (60+ seconds) to allow state transfer and leadership handoff.</li>
-<li>Use StatefulSets with proper readiness probes to ensure new replicas are fully initialized before old ones are terminated.</li>
+<li>Use StatefulSets with proper readiness probes to ensure an evicted replica is ready again before the next one is evicted.</li>
 <li>Test upgrade scenarios in staging with realistic data volumes and latency.</li>
 </ul>
 
@@ -637,7 +639,7 @@ Velero backups from primary cluster, restore to secondary on failover.</p>
 
 
 <h3 id="daemonsets"><a href="https://daily-devops.net/posts/cluster-upgrades-zero-downtime-aks/#daemonsets" title="DaemonSets">DaemonSets</a></h3>
-<p>DaemonSets run exactly one pod per node (or per matching node). Examples include logging agents, monitoring exporters, and network plugins. Draining a node automatically terminates the DaemonSet pod, and the pod is recreated on the new node after upgrade.</p>
+<p>DaemonSets run exactly one pod per node (or per matching node). Examples include logging agents, monitoring exporters, and network plugins. Draining a node skips DaemonSet pods. They stop when the node is reimaged or removed, and a new pod starts on the upgraded node.</p>
 <p>DaemonSets do not require PDBs because they are designed to tolerate single-node failures. Use the <code>--ignore-daemonsets</code> flag during manual drain to skip these pods.</p>
 
 
@@ -750,6 +752,7 @@ Velero backups from primary cluster, restore to secondary on failover.</p>
 </span></span></span><span class="line"><span class="cl">  --name aksManagedAutoUpgradeSchedule <span class="se">\
 </span></span></span><span class="line"><span class="cl">  --schedule-type Weekly <span class="se">\
 </span></span></span><span class="line"><span class="cl">  --day-of-week Saturday <span class="se">\
+</span></span></span><span class="line"><span class="cl">  --interval-weeks <span class="m">1</span> <span class="se">\
 </span></span></span><span class="line"><span class="cl">  --start-time 02:00 <span class="se">\
 </span></span></span><span class="line"><span class="cl">  --duration <span class="m">4</span>
 </span></span></code></pre></div><p>Microsoft recommends a minimum four-hour maintenance window to ensure upgrades complete without interruption. Combine this with the <code>stable</code> auto-upgrade channel, which targets the previous minor version with latest patches, for a balance between staying current and avoiding bleeding-edge issues.</p>
@@ -779,7 +782,7 @@ Velero backups from primary cluster, restore to secondary on failover.</p>
 </span></span></span><span class="line"><span class="cl">  --output table
 </span></span><span class="line"><span class="cl">
 </span></span><span class="line"><span class="cl"><span class="c1"># Verify all nodes are ready</span>
-</span></span><span class="line"><span class="cl"><span class="nv">NOTREADY</span><span class="o">=</span><span class="k">$(</span>kubectl get nodes --no-headers <span class="p">|</span> grep -v <span class="s2">&#34; Ready &#34;</span> <span class="p">|</span> wc -l<span class="k">)</span>
+</span></span><span class="line"><span class="cl"><span class="nv">NOTREADY</span><span class="o">=</span><span class="k">$(</span>kubectl get nodes --no-headers <span class="p">|</span> awk <span class="s1">&#39;$2 != &#34;Ready&#34;&#39;</span> <span class="p">|</span> wc -l<span class="k">)</span>
 </span></span><span class="line"><span class="cl"><span class="k">if</span> <span class="o">[</span> <span class="s2">&#34;</span><span class="nv">$NOTREADY</span><span class="s2">&#34;</span> -gt <span class="m">0</span> <span class="o">]</span><span class="p">;</span> <span class="k">then</span>
 </span></span><span class="line"><span class="cl">  <span class="nb">echo</span> <span class="s2">&#34;ERROR: </span><span class="nv">$NOTREADY</span><span class="s2"> nodes are not ready. Aborting upgrade.&#34;</span>
 </span></span><span class="line"><span class="cl">  kubectl get nodes <span class="p">|</span> grep -v <span class="s2">&#34; Ready &#34;</span>
@@ -809,7 +812,7 @@ Velero backups from primary cluster, restore to secondary on failover.</p>
 </span></span><span class="line"><span class="cl"><span class="nb">echo</span> <span class="s2">&#34;Checking critical deployments...&#34;</span>
 </span></span><span class="line"><span class="cl"><span class="k">for</span> DEPLOYMENT in myapp-frontend myapp-backend<span class="p">;</span> <span class="k">do</span>
 </span></span><span class="line"><span class="cl">  <span class="nv">REPLICAS</span><span class="o">=</span><span class="k">$(</span>kubectl get deployment <span class="s2">&#34;</span><span class="nv">$DEPLOYMENT</span><span class="s2">&#34;</span> -n production -o <span class="nv">jsonpath</span><span class="o">=</span><span class="s1">&#39;{.status.readyReplicas}&#39;</span> 2&gt;/dev/null <span class="o">||</span> <span class="nb">echo</span> <span class="s2">&#34;0&#34;</span><span class="k">)</span>
-</span></span><span class="line"><span class="cl">  <span class="k">if</span> <span class="o">[</span> <span class="s2">&#34;</span><span class="nv">$REPLICAS</span><span class="s2">&#34;</span> -lt <span class="m">2</span> <span class="o">]</span><span class="p">;</span> <span class="k">then</span>
+</span></span><span class="line"><span class="cl">  <span class="k">if</span> <span class="o">[</span> <span class="s2">&#34;</span><span class="si">${</span><span class="nv">REPLICAS</span><span class="k">:-</span><span class="nv">0</span><span class="si">}</span><span class="s2">&#34;</span> -lt <span class="m">2</span> <span class="o">]</span><span class="p">;</span> <span class="k">then</span>
 </span></span><span class="line"><span class="cl">    <span class="nb">echo</span> <span class="s2">&#34;ERROR: </span><span class="nv">$DEPLOYMENT</span><span class="s2"> has fewer than 2 ready replicas (</span><span class="nv">$REPLICAS</span><span class="s2">). Aborting upgrade.&#34;</span>
 </span></span><span class="line"><span class="cl">    <span class="nb">exit</span> <span class="m">1</span>
 </span></span><span class="line"><span class="cl">  <span class="k">fi</span>
@@ -817,7 +820,7 @@ Velero backups from primary cluster, restore to secondary on failover.</p>
 </span></span><span class="line"><span class="cl"><span class="k">done</span>
 </span></span><span class="line"><span class="cl">
 </span></span><span class="line"><span class="cl"><span class="nb">echo</span> <span class="s2">&#34;=== Validation Complete ===&#34;</span>
-</span></span></code></pre></div><p>Rollback is more complex. AKS does not support in-place downgrades. If an upgrade introduces breaking changes, the rollback path involves:</p>
+</span></span></code></pre></div><p>Rollback is more complex. The control plane cannot be downgraded. A node pool can return to its previous version with <code>az aks nodepool rollback</code> (Azure CLI 2.88.0 or later) within seven days of the upgrade, as long as that version is still supported and no auto-upgrade channel is active. Outside that window, the rollback path involves:</p>
 <ol>
 <li>Restoring from a snapshot or backup (for stateful workloads).</li>
 <li>Deploying a new node pool with the previous Kubernetes version.</li>

@@ -10,7 +10,7 @@
     <description>Recent content in Application Monitoring, Metrics &amp; Performance Insights on Daily DevOps &amp; .NET</description>
     <language>en</language>
     <copyright>© 2026 Daily DevOps &amp; .NET</copyright>
-    <lastBuildDate>Tue, 29 Dec 2026 20:44:56 +0000</lastBuildDate>
+    <lastBuildDate>Tue, 29 Dec 2026 21:11:08 +0000</lastBuildDate>
     <image>
       <url>https://daily-devops.net/images/logo_hu_4860a83d35cb068.png</url>
       <title>Application Monitoring, Metrics &amp; Performance Insights on Daily DevOps &amp; .NET</title>
@@ -748,14 +748,14 @@ I’ve watched this exact scenario play out at three different organizations in 
 <h2 id="the-root-cause-snat-changes-everything"><a href="https://daily-devops.net/posts/observability-logging-aks-cni-overlay/#the-root-cause-snat-changes-everything" title="The Root Cause: SNAT Changes Everything">The Root Cause: SNAT Changes Everything</a></h2>
 <p>In traditional Azure CNI, each pod receives a VNet-routable IP address. Network flows are straightforward to track. Correlation is direct.</p>
 <p>CNI Overlay changes this. Pods receive IPs from an internal overlay network (typically <code>10.244.0.0/16</code>) that exist only within the cluster. When a pod communicates with anything outside the cluster, the traffic undergoes Source Network Address Translation (SNAT). The pod&rsquo;s internal IP gets replaced with the node&rsquo;s IP before leaving the cluster.</p>
-<p>From the perspective of Azure Network Watcher or NSG Flow Logs, all outbound traffic from pods on a node appears to originate from that single node IP. You lose pod-level granularity. This isn&rsquo;t a bug. It&rsquo;s how overlay networking works. But it breaks every observability pattern you&rsquo;ve built for traditional CNI.</p>
+<p>From the perspective of Azure Network Watcher or VNet Flow Logs, all outbound traffic from pods on a node appears to originate from that single node IP. You lose pod-level granularity. This isn&rsquo;t a bug. It&rsquo;s how overlay networking works. But it breaks every observability pattern you&rsquo;ve built for traditional CNI.</p>
 <p>The challenge is correlation. Application logs contain pod IPs. Network logs contain node IPs. Connecting these requires additional context that standard tooling doesn&rsquo;t provide. Microsoft&rsquo;s documentation glosses over this. They&rsquo;ll tell you Container Insights &ldquo;solves observability,&rdquo; but won&rsquo;t mention you&rsquo;re about to spend weeks building KQL queries to answer &ldquo;which pod is talking to this IP?&rdquo;</p>
 
 
 
 
 <h2 id="container-insights-your-first-layer-of-defense"><a href="https://daily-devops.net/posts/observability-logging-aks-cni-overlay/#container-insights-your-first-layer-of-defense" title="Container Insights: Your First Layer of Defense">Container Insights: Your First Layer of Defense</a></h2>
-<p>Container Insights is the Azure-native solution for AKS observability. For CNI Overlay clusters, it&rsquo;s mandatory if you want to maintain sanity during production incidents. It&rsquo;s the only thing that maintains the pod-to-node relationship that network logs lose.</p>
+<p>Container Insights is the Azure-native solution for AKS observability. For CNI Overlay clusters, it&rsquo;s mandatory if you want to maintain sanity during production incidents. It maintains the pod-to-node relationship that network logs lose. On clusters with the Cilium dataplane, the container network logs of Advanced Container Networking Services also record flows with pod names.</p>
 <p>Container Insights deploys a DaemonSet (<code>ama-logs</code>) on every node that scrapes metrics from kubelet and collects stdout/stderr logs. Crucially, it enriches data with Kubernetes metadata: pod name, namespace, node name, labels, annotations. This enables correlation between application logs and network flows.</p>
 <p>When you query Container Insights logs, you can join pod identity with node identity, bridging the gap between application-level events and network-level events. Without this enrichment, you&rsquo;re stuck running kubectl commands during incidents while your cluster burns.</p>
 <p>Here&rsquo;s a practical Terraform configuration for enabling Container Insights on an AKS cluster with CNI Overlay:</p>
@@ -780,7 +780,8 @@ I’ve watched this exact scenario play out at three different organizations in 
 </span></span><span class="line"><span class="cl">  <span class="p">}</span>
 </span></span><span class="line"><span class="cl">
 </span></span><span class="line"><span class="cl">  <span class="nx">oms_agent</span> <span class="p">{</span>
-</span></span><span class="line"><span class="cl">    <span class="nx">log_analytics_workspace_id</span> <span class="o">=</span> <span class="nx">azurerm_log_analytics_workspace</span><span class="p">.</span><span class="nx">aks_monitoring</span><span class="p">.</span><span class="nx">id</span>
+</span></span><span class="line"><span class="cl">    <span class="nx">log_analytics_workspace_id</span>      <span class="o">=</span> <span class="nx">azurerm_log_analytics_workspace</span><span class="p">.</span><span class="nx">aks_monitoring</span><span class="p">.</span><span class="nx">id</span>
+</span></span><span class="line"><span class="cl">    <span class="nx">msi_auth_for_monitoring_enabled</span> <span class="o">=</span> <span class="kc">true</span>
 </span></span><span class="line"><span class="cl">  <span class="p">}</span>
 </span></span><span class="line"><span class="cl">
 </span></span><span class="line"><span class="cl">  <span class="nx">monitor_metrics</span> <span class="p">{</span>
@@ -789,7 +790,7 @@ I’ve watched this exact scenario play out at three different organizations in 
 </span></span><span class="line"><span class="cl">  <span class="p">}</span>
 </span></span><span class="line"><span class="cl"><span class="p">}</span><span class="c1">
 </span></span></span><span class="line"><span class="cl"><span class="c1">
-</span></span></span><span class="line"><span class="cl"><span class="c1"># Optional: Data Collection Rule for cost control
+</span></span></span><span class="line"><span class="cl"><span class="c1"># Data Collection Rule: required with managed identity authentication, also controls cost
 </span></span></span><span class="line"><span class="cl"><span class="kr">resource</span> <span class="s2">&#34;azurerm_monitor_data_collection_rule&#34;</span> <span class="s2">&#34;aks_container_insights&#34;</span> <span class="p">{</span>
 </span></span><span class="line"><span class="cl">  <span class="na">name</span>                <span class="o">=</span> <span class="s2">&#34;MSCI-</span><span class="si">${</span><span class="nx">azurerm_kubernetes_cluster</span><span class="p">.</span><span class="nx">aks</span><span class="p">.</span><span class="nx">name</span><span class="si">}</span><span class="s2">&#34;</span>
 </span></span><span class="line"><span class="cl">  <span class="nx">location</span>            <span class="o">=</span> <span class="nx">azurerm_resource_group</span><span class="p">.</span><span class="nx">aks</span><span class="p">.</span><span class="nx">location</span>
@@ -812,15 +813,29 @@ I’ve watched this exact scenario play out at three different organizations in 
 </span></span><span class="line"><span class="cl">      <span class="nx">streams</span>        <span class="o">=</span> <span class="p">[</span><span class="s2">&#34;Microsoft-ContainerInsights-Group-Default&#34;</span><span class="p">]</span>
 </span></span><span class="line"><span class="cl">      <span class="nx">extension_name</span> <span class="o">=</span> <span class="s2">&#34;ContainerInsights&#34;</span>
 </span></span><span class="line"><span class="cl">      <span class="na">name</span>           <span class="o">=</span> <span class="s2">&#34;ContainerInsightsExtension&#34;</span>
+</span></span><span class="line"><span class="cl">      <span class="nx">extension_json</span> <span class="o">=</span> <span class="nb">jsonencode</span><span class="p">({</span>
+</span></span><span class="line"><span class="cl">        <span class="nx">dataCollectionSettings</span> <span class="o">=</span> <span class="p">{</span>
+</span></span><span class="line"><span class="cl">          <span class="nx">interval</span>               <span class="o">=</span> <span class="s2">&#34;1m&#34;</span>
+</span></span><span class="line"><span class="cl">          <span class="nx">namespaceFilteringMode</span> <span class="o">=</span> <span class="s2">&#34;Exclude&#34;</span>
+</span></span><span class="line"><span class="cl">          <span class="nx">namespaces</span>             <span class="o">=</span> <span class="p">[</span><span class="s2">&#34;kube-system&#34;</span><span class="p">]</span>
+</span></span><span class="line"><span class="cl">          <span class="nx">enableContainerLogV2</span>   <span class="o">=</span> <span class="kc">true</span>
+</span></span><span class="line"><span class="cl">        <span class="p">}</span>
+</span></span><span class="line"><span class="cl">      <span class="p">})</span>
 </span></span><span class="line"><span class="cl">    <span class="p">}</span>
 </span></span><span class="line"><span class="cl">  <span class="p">}</span>
+</span></span><span class="line"><span class="cl"><span class="p">}</span>
+</span></span><span class="line"><span class="cl">
+</span></span><span class="line"><span class="cl"><span class="kr">resource</span> <span class="s2">&#34;azurerm_monitor_data_collection_rule_association&#34;</span> <span class="s2">&#34;aks&#34;</span> <span class="p">{</span>
+</span></span><span class="line"><span class="cl">  <span class="na">name</span>                    <span class="o">=</span> <span class="s2">&#34;ContainerInsightsExtension&#34;</span>
+</span></span><span class="line"><span class="cl">  <span class="nx">target_resource_id</span>      <span class="o">=</span> <span class="nx">azurerm_kubernetes_cluster</span><span class="p">.</span><span class="nx">aks</span><span class="p">.</span><span class="nx">id</span>
+</span></span><span class="line"><span class="cl">  <span class="nx">data_collection_rule_id</span> <span class="o">=</span> <span class="nx">azurerm_monitor_data_collection_rule</span><span class="p">.</span><span class="nx">aks_container_insights</span><span class="p">.</span><span class="nx">id</span>
 </span></span><span class="line"><span class="cl"><span class="p">}</span>
 </span></span></code></pre></div>
 
 
 
 <h3 id="budgeting-for-ingestion-cost"><a href="https://daily-devops.net/posts/observability-logging-aks-cni-overlay/#budgeting-for-ingestion-cost" title="Budgeting For Ingestion Cost">Budgeting For Ingestion Cost</a></h3>
-<p>A 100-node cluster generates roughly 50-100 GB of logs per month. That&rsquo;s $10-20/month in ingestion costs alone. A 200-node cluster with verbose logging can push $500-1000/month in Log Analytics costs. The optional Data Collection Rule provides granular control to filter out noisy namespaces (kube-system) or low-value metrics before the bill surprises you.</p>
+<p>A 100-node cluster generates roughly 50-100 GB of logs per month. That&rsquo;s roughly $115-300/month in ingestion costs alone. A 200-node cluster with verbose logging can push $500-1000/month in Log Analytics costs. The Data Collection Rule provides granular control to filter out noisy namespaces (kube-system) or low-value metrics before the bill surprises you.</p>
 <p>Common mistakes:</p>
 <ul>
 <li>Enabling Container Insights without DCRs on large clusters, then discovering a $2000 Azure Monitor bill</li>
@@ -829,7 +844,7 @@ I’ve watched this exact scenario play out at three different organizations in 
 </ul>
 <p>Once deployed, Container Insights starts populating several key tables in Log Analytics:</p>
 <ul>
-<li><code>ContainerLog</code>: Application logs (stdout/stderr)</li>
+<li><code>ContainerLogV2</code>: Application logs (stdout/stderr)</li>
 <li><code>Perf</code>: Performance metrics and resource usage</li>
 <li><code>KubePodInventory</code>: Pod metadata and lifecycle events</li>
 <li><code>KubeNodeInventory</code>: Node metadata and capacity information</li>
@@ -840,10 +855,10 @@ I’ve watched this exact scenario play out at three different organizations in 
 
 
 <h2 id="network-observability-flow-logs-and-nsg-logs"><a href="https://daily-devops.net/posts/observability-logging-aks-cni-overlay/#network-observability-flow-logs-and-nsg-logs" title="Network Observability: Flow Logs and NSG Logs">Network Observability: Flow Logs and NSG Logs</a></h2>
-<p>Container Insights gives you pod-level visibility inside the cluster. But what about traffic leaving the cluster? This is where NSG Flow Logs come into play, and where your observability problems begin in earnest.</p>
+<p>Container Insights gives you pod-level visibility inside the cluster. But what about traffic leaving the cluster? This is where VNet Flow Logs with traffic analytics come into play, and where your observability problems begin in earnest. They replace NSG Flow Logs: new ones can no longer be created, and existing ones retire on September 30, 2027.</p>
 <p>Flow Logs capture network traffic metadata: source IP, destination IP, port, protocol, allow/deny. For CNI Overlay, Flow Logs show node IPs as the source for all outbound pod traffic. You&rsquo;ve lost pod-level attribution the moment traffic leaves the cluster.</p>
-<p>The correlation happens through timestamps and Log Analytics queries. When a pod generates outbound traffic, Container Insights logs the event with the pod&rsquo;s identity and node. Flow Logs capture the same event with the node&rsquo;s IP and destination. Join these datasets on node name and timestamp to reconstruct which pod initiated which connection.</p>
-<p>Author note: This works in theory. In practice, timestamp-based correlation is fragile. Flow Logs have variable latency (5-10 minutes), Container Insights has ingestion delays, and timestamp precision issues mean you&rsquo;ll occasionally join the wrong events. For critical debugging, correlation IDs in application logs are more reliable.</p>
+<p>The correlation happens through timestamps and Log Analytics queries. Container Insights records which pod ran on which node at what time, but not its network connections. Flow Logs capture the connection with the node&rsquo;s IP and destination. Join these datasets on node name and timestamp to reconstruct which pod initiated which connection.</p>
+<p>Author note: This works in theory. In practice, timestamp-based correlation is fragile. Traffic analytics processes flow logs only every 60 minutes by default (10 minutes if configured), and ingestion can take up to another hour, Container Insights has ingestion delays, and timestamp precision issues mean you&rsquo;ll occasionally join the wrong events. For critical debugging, correlation IDs in application logs are more reliable.</p>
 
 
 
@@ -851,20 +866,20 @@ I’ve watched this exact scenario play out at three different organizations in 
 <h3 id="joining-pod-identity-to-flow-logs-with-kql"><a href="https://daily-devops.net/posts/observability-logging-aks-cni-overlay/#joining-pod-identity-to-flow-logs-with-kql" title="Joining Pod Identity To Flow Logs With KQL">Joining Pod Identity To Flow Logs With KQL</a></h3>
 <p>Here&rsquo;s a practical KQL query that demonstrates this correlation for debugging outbound connectivity issues:</p>
 <div class="highlight"><pre tabindex="0" class="chroma"><code class="language-csharp" data-lang="csharp"><span class="line"><span class="cl"><span class="k">let</span> <span class="n">podName</span> <span class="p">=</span> <span class="s">&#34;my-application-pod-xyz&#34;</span><span class="p">;</span>
-</span></span><span class="line"><span class="cl"><span class="k">let</span> <span class="n">timeRange</span> <span class="p">=</span> <span class="n">ago</span><span class="p">(</span><span class="m">1</span><span class="n">h</span><span class="p">);</span>
+</span></span><span class="line"><span class="cl"><span class="k">let</span> <span class="n">timeRange</span> <span class="p">=</span> <span class="n">ago</span><span class="p">(</span><span class="m">4</span><span class="n">h</span><span class="p">);</span>
 </span></span><span class="line"><span class="cl"><span class="k">let</span> <span class="n">podNode</span> <span class="p">=</span> <span class="n">KubePodInventory</span>
 </span></span><span class="line"><span class="cl"><span class="p">|</span> <span class="k">where</span> <span class="n">TimeGenerated</span> <span class="p">&gt;=</span> <span class="n">timeRange</span> <span class="k">and</span> <span class="n">Name</span> <span class="p">==</span> <span class="n">podName</span>
 </span></span><span class="line"><span class="cl"><span class="p">|</span> <span class="n">project</span> <span class="n">TimeGenerated</span><span class="p">,</span> <span class="n">PodName</span><span class="p">=</span><span class="n">Name</span><span class="p">,</span> <span class="n">Namespace</span><span class="p">,</span> <span class="n">NodeName</span><span class="p">=</span><span class="n">Computer</span> <span class="p">|</span> <span class="n">take</span> <span class="m">1</span><span class="p">;</span>
-</span></span><span class="line"><span class="cl"><span class="k">let</span> <span class="n">nodeIP</span> <span class="p">=</span> <span class="n">KubeNodeInventory</span>
-</span></span><span class="line"><span class="cl"><span class="p">|</span> <span class="k">where</span> <span class="n">TimeGenerated</span> <span class="p">&gt;=</span> <span class="n">timeRange</span> <span class="k">and</span> <span class="n">Computer</span> <span class="k">in</span> <span class="p">((</span><span class="n">podNode</span> <span class="p">|</span> <span class="n">project</span> <span class="n">NodeName</span><span class="p">))</span>
-</span></span><span class="line"><span class="cl"><span class="p">|</span> <span class="n">extend</span> <span class="n">NodeIP</span> <span class="p">=</span> <span class="n">tostring</span><span class="p">(</span><span class="n">parse_json</span><span class="p">(</span><span class="n">Status</span><span class="p">).</span><span class="n">addresses</span><span class="p">[</span><span class="m">0</span><span class="p">].</span><span class="n">address</span><span class="p">)</span>
-</span></span><span class="line"><span class="cl"><span class="p">|</span> <span class="n">project</span> <span class="n">NodeName</span><span class="p">=</span><span class="n">Computer</span><span class="p">,</span> <span class="n">NodeIP</span> <span class="p">|</span> <span class="n">take</span> <span class="m">1</span><span class="p">;</span>
+</span></span><span class="line"><span class="cl"><span class="c1">// KubeNodeInventory has no node IP. Get it with:</span>
+</span></span><span class="line"><span class="cl"><span class="c1">// kubectl get pod &lt;pod&gt; -n &lt;namespace&gt; -o jsonpath=&#39;{.status.hostIP}&#39;</span>
+</span></span><span class="line"><span class="cl"><span class="k">let</span> <span class="n">nodeIP</span> <span class="p">=</span> <span class="n">podNode</span> <span class="p">|</span> <span class="n">project</span> <span class="n">NodeName</span><span class="p">,</span> <span class="n">NodeIP</span> <span class="p">=</span> <span class="s">&#34;&lt;node-ip&gt;&#34;</span><span class="p">;</span>
 </span></span><span class="line"><span class="cl"><span class="k">let</span> <span class="n">podNodeInfo</span> <span class="p">=</span> <span class="n">podNode</span> <span class="p">|</span> <span class="k">join</span> <span class="n">kind</span><span class="p">=</span><span class="n">inner</span> <span class="n">nodeIP</span> <span class="k">on</span> <span class="n">NodeName</span><span class="p">;</span>
 </span></span><span class="line"><span class="cl"><span class="n">podNodeInfo</span>
 </span></span><span class="line"><span class="cl"><span class="p">|</span> <span class="k">join</span> <span class="n">kind</span><span class="p">=</span><span class="n">inner</span> <span class="p">(</span>
-</span></span><span class="line"><span class="cl">    <span class="n">AzureNetworkAnalytics_CL</span>
-</span></span><span class="line"><span class="cl">    <span class="p">|</span> <span class="k">where</span> <span class="n">TimeGenerated</span> <span class="p">&gt;=</span> <span class="n">timeRange</span>
-</span></span><span class="line"><span class="cl">    <span class="p">|</span> <span class="n">project</span> <span class="n">FlowTime</span><span class="p">=</span><span class="n">TimeGenerated</span><span class="p">,</span> <span class="n">SourceIP</span><span class="p">=</span><span class="n">SrcIP_s</span><span class="p">,</span> <span class="n">DestinationIP</span><span class="p">=</span><span class="n">DestIP_s</span><span class="p">,</span> <span class="n">DestinationPort</span><span class="p">=</span><span class="n">DestPort_d</span><span class="p">,</span> <span class="n">Protocol</span><span class="p">=</span><span class="n">L7Protocol_s</span><span class="p">,</span> <span class="n">FlowDirection</span><span class="p">=</span><span class="n">FlowDirection_s</span><span class="p">,</span> <span class="n">Decision</span><span class="p">=</span><span class="n">FlowStatus_s</span>
+</span></span><span class="line"><span class="cl">    <span class="c1">// SrcIp and DestIp are blank for flows to public IPs: filter those by SrcVm and read DestPublicIps</span>
+</span></span><span class="line"><span class="cl">    <span class="n">NTANetAnalytics</span>
+</span></span><span class="line"><span class="cl">    <span class="p">|</span> <span class="k">where</span> <span class="n">TimeGenerated</span> <span class="p">&gt;=</span> <span class="n">timeRange</span> <span class="k">and</span> <span class="n">SubType</span> <span class="p">==</span> <span class="s">&#34;FlowLog&#34;</span>
+</span></span><span class="line"><span class="cl">    <span class="p">|</span> <span class="n">project</span> <span class="n">FlowTime</span><span class="p">=</span><span class="n">FlowStartTime</span><span class="p">,</span> <span class="n">SourceIP</span><span class="p">=</span><span class="n">SrcIp</span><span class="p">,</span> <span class="n">DestinationIP</span><span class="p">=</span><span class="n">DestIp</span><span class="p">,</span> <span class="n">DestinationPort</span><span class="p">=</span><span class="n">DestPort</span><span class="p">,</span> <span class="n">Protocol</span><span class="p">=</span><span class="n">L7Protocol</span><span class="p">,</span> <span class="n">FlowDirection</span><span class="p">,</span> <span class="n">Decision</span><span class="p">=</span><span class="n">FlowStatus</span>
 </span></span><span class="line"><span class="cl"><span class="p">)</span> <span class="k">on</span> <span class="err">$</span><span class="n">left</span><span class="p">.</span><span class="n">NodeIP</span> <span class="p">==</span> <span class="err">$</span><span class="n">right</span><span class="p">.</span><span class="n">SourceIP</span>
 </span></span><span class="line"><span class="cl"><span class="p">|</span> <span class="n">project</span> <span class="n">PodName</span><span class="p">,</span> <span class="n">Namespace</span><span class="p">,</span> <span class="n">NodeName</span><span class="p">,</span> <span class="n">NodeIP</span><span class="p">,</span> <span class="n">FlowTime</span><span class="p">,</span> <span class="n">DestinationIP</span><span class="p">,</span> <span class="n">DestinationPort</span><span class="p">,</span> <span class="n">Protocol</span><span class="p">,</span> <span class="n">FlowDirection</span><span class="p">,</span> <span class="n">Decision</span>
 </span></span></code></pre></div><p>The limitation: all pods on the same node appear in the results because they share the node IP after SNAT. If you have 50 pods on that node, you get 50 potential sources. To narrow this down, correlate timestamps with application-level logs. Without correlation IDs, you&rsquo;re guessing based on timing.</p>
@@ -879,9 +894,9 @@ I’ve watched this exact scenario play out at three different organizations in 
 
 
 <h2 id="snat-tracking-and-port-exhaustion"><a href="https://daily-devops.net/posts/observability-logging-aks-cni-overlay/#snat-tracking-and-port-exhaustion" title="SNAT Tracking and Port Exhaustion">SNAT Tracking and Port Exhaustion</a></h2>
-<p>SNAT doesn&rsquo;t just mask IPs. It introduces a finite resource constraint: SNAT ports. Each node has 64,000 ephemeral ports. In CNI Overlay, all pods on a node share this pool. Under heavy load, you exhaust SNAT ports, causing intermittent connection failures that are nearly impossible to diagnose.</p>
+<p>SNAT doesn&rsquo;t just mask IPs. It introduces a finite resource constraint: SNAT ports. With a Standard Load Balancer, each outbound public IP provides 64,000 SNAT ports that all nodes share. By default a node gets 1,024 of them in clusters of up to 50 nodes, and fewer in larger ones. In CNI Overlay, all pods on a node share that allocation. Under heavy load, you exhaust SNAT ports, causing intermittent connection failures that are nearly impossible to diagnose.</p>
 <p>The real risk: SNAT port exhaustion looks exactly like network instability, DNS issues, or backend degradation. You&rsquo;ll spend hours troubleshooting the wrong layer while your SNAT ports silently hit 100%.</p>
-<p>Azure Monitor provides <code>AllocatedSnatPorts</code> and <code>UsedSnatPorts</code> metrics at the Load Balancer level, but you need to enable them explicitly. Microsoft&rsquo;s quickstart documentation conveniently omits this.</p>
+<p>Azure Monitor provides <code>AllocatedSnatPorts</code> and <code>UsedSnatPorts</code> metrics at the Load Balancer level. They are collected automatically, but nobody alerts you: you have to configure the alert rules yourself.</p>
 
 
 
@@ -930,7 +945,7 @@ I’ve watched this exact scenario play out at three different organizations in 
 
 <h2 id="practical-recommendations-for-production"><a href="https://daily-devops.net/posts/observability-logging-aks-cni-overlay/#practical-recommendations-for-production" title="Practical Recommendations for Production">Practical Recommendations for Production</a></h2>
 <p><strong>Enable Container Insights from day one.</strong> In CNI Overlay, pod-to-node mapping is invisible from network logs. You&rsquo;re flying blind without it. Budget $50-200/month for monitoring, or budget significantly more for postmortems explaining why you couldn&rsquo;t identify which pod caused the outage.</p>
-<p><strong>Configure log retention based on compliance, not convenience.</strong> Thirty days is reasonable for most use cases. A 100-node cluster at 365-day retention can cost $500-1000/month just for storage.</p>
+<p><strong>Configure log retention based on compliance, not convenience.</strong> Thirty days is reasonable for most use cases. A 100-node cluster at 365-day retention can add $55-110/month just for storage.</p>
 <p><strong>Implement structured logging with correlation IDs across all applications.</strong> This is not optional. JSON logging with consistent field names makes querying possible. Include: timestamp, log level, correlation ID, message. Container Insights adds pod metadata automatically, don&rsquo;t duplicate it.</p>
 <p><strong>Set up alerts for SNAT port usage before production.</strong> Monitor <code>UsedSnatPorts</code> and alert at 80% capacity. Better yet, deploy NAT Gateway proactively. The cost ($35/month) is trivial compared to a production outage from SNAT exhaustion.</p>
 <p><strong>Use distributed tracing for multi-service architectures.</strong> Overhead is low (1-5% CPU), debugging value is high. Start with critical paths. Without tracing, debugging cascade failures in CNI Overlay is nearly impossible.</p>

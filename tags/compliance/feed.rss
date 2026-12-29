@@ -10,7 +10,7 @@
     <description>Recent content in Security &amp; Compliance Engineering on Daily DevOps &amp; .NET</description>
     <language>en</language>
     <copyright>© 2026 Daily DevOps &amp; .NET</copyright>
-    <lastBuildDate>Tue, 29 Dec 2026 20:44:56 +0000</lastBuildDate>
+    <lastBuildDate>Tue, 29 Dec 2026 21:11:08 +0000</lastBuildDate>
     <image>
       <url>https://daily-devops.net/images/logo_hu_4860a83d35cb068.png</url>
       <title>Security &amp; Compliance Engineering on Daily DevOps &amp; .NET</title>
@@ -2156,15 +2156,16 @@ The goal is simple: repeatable recovery procedures you have already tested, not 
 
 
 <h3 id="how-velero-works"><a href="https://daily-devops.net/posts/disaster-recovery-business-continuity-aks/#how-velero-works" title="How Velero works">How Velero works</a></h3>
-<p>Velero operates in two phases: backup and restore. During backup, Velero queries the Kubernetes API for resources matching your backup selectors, serializes those resources to JSON, and uploads the result to cloud object storage (Azure Blob Storage for AKS). For persistent volumes, Velero triggers volume snapshots using Azure Disk snapshots or uses Restic to perform file-level backups.</p>
-<p>During restore, Velero downloads the backup manifest, applies resources to the target cluster, and restores persistent volume data from snapshots or Restic archives. Velero handles dependency ordering and namespace mapping automatically.</p>
+<p>Velero operates in two phases: backup and restore. During backup, Velero queries the Kubernetes API for resources matching your backup selectors, serializes those resources to JSON, and uploads the result to cloud object storage (Azure Blob Storage for AKS). For persistent volumes, Velero triggers volume snapshots using Azure Disk snapshots or uses its node agent with Kopia to perform file-level backups.</p>
+<p>During restore, Velero downloads the backup manifest, applies resources to the target cluster, and restores persistent volume data from snapshots or the Kopia repository. Velero handles dependency ordering and namespace mapping automatically.</p>
 
 
 
 
 <h3 id="backup-scheduling-and-retention"><a href="https://daily-devops.net/posts/disaster-recovery-business-continuity-aks/#backup-scheduling-and-retention" title="Backup scheduling and retention">Backup scheduling and retention</a></h3>
 <p>Production backup strategies require automated scheduling and retention policies. Velero supports cron-based schedules and configurable retention windows.</p>
-<div class="highlight"><pre tabindex="0" class="chroma"><code class="language-yaml" data-lang="yaml"><span class="line"><span class="cl"><span class="c"># Velero backup schedule - Helm values</span><span class="w">
+<div class="highlight"><pre tabindex="0" class="chroma"><code class="language-yaml" data-lang="yaml"><span class="line"><span class="cl"><span class="c"># Velero backup schedule - Helm values for a wrapper chart with velero as a dependency</span><span class="w">
+</span></span></span><span class="line"><span class="cl"><span class="c"># (drop the top-level velero: key when you install the velero chart directly)</span><span class="w">
 </span></span></span><span class="line"><span class="cl"><span class="nt">velero</span><span class="p">:</span><span class="w">
 </span></span></span><span class="line"><span class="cl"><span class="w">  </span><span class="nt">schedules</span><span class="p">:</span><span class="w">
 </span></span></span><span class="line"><span class="cl"><span class="w">    </span><span class="nt">daily</span><span class="p">:</span><span class="w">
@@ -2199,10 +2200,10 @@ The goal is simple: repeatable recovery procedures you have already tested, not 
 </span></span><span class="line"><span class="cl">
 </span></span><span class="line"><span class="cl"><span class="kr">resource</span> <span class="s2">&#34;azurerm_storage_container&#34;</span> <span class="s2">&#34;velero&#34;</span> <span class="p">{</span>
 </span></span><span class="line"><span class="cl">  <span class="na">name</span>                  <span class="o">=</span> <span class="s2">&#34;velero&#34;</span>
-</span></span><span class="line"><span class="cl">  <span class="nx">storage_account_name</span>  <span class="o">=</span> <span class="nx">azurerm_storage_account</span><span class="p">.</span><span class="nx">velero</span><span class="p">.</span><span class="nx">name</span>
+</span></span><span class="line"><span class="cl">  <span class="nx">storage_account_id</span>    <span class="o">=</span> <span class="nx">azurerm_storage_account</span><span class="p">.</span><span class="nx">velero</span><span class="p">.</span><span class="nx">id</span>
 </span></span><span class="line"><span class="cl">  <span class="nx">container_access_type</span> <span class="o">=</span> <span class="s2">&#34;private&#34;</span>
 </span></span><span class="line"><span class="cl"><span class="p">}</span>
-</span></span></code></pre></div><p>Then install Velero with Helm and pass only four required values: provider (<code>azure</code>), storage account name, blob container name, and resource group. Keep advanced tuning for later once backups and restores are stable.</p>
+</span></span></code></pre></div><p>Then install Velero with Helm and pass four site-specific values: provider (<code>azure</code>), storage account name, blob container name, and resource group. You also have to supply the <code>velero-plugin-for-microsoft-azure</code> init container and Azure credentials, because the chart ships neither. Keep advanced tuning for later once backups and restores are stable.</p>
 
 
 
@@ -2245,7 +2246,7 @@ The goal is simple: repeatable recovery procedures you have already tested, not 
 
 
 <h3 id="failover-architecture-patterns"><a href="https://daily-devops.net/posts/disaster-recovery-business-continuity-aks/#failover-architecture-patterns" title="Failover architecture patterns">Failover architecture patterns</a></h3>
-<p><strong>Active-passive:</strong> Primary region handles all traffic. Secondary region remains idle but receives regular backup replication. During failover, you restore backups to the secondary cluster and redirect traffic. Recovery time depends on backup restore speed and DNS propagation.</p>
+<p><strong>Active-passive:</strong> Primary region handles all traffic. Secondary region remains idle but receives regular backup replication. During failover, you restore backups to the secondary cluster and redirect traffic. Azure Disk snapshots stay in their source region, so restoring volumes there requires Velero&rsquo;s CSI snapshot data movement (<code>snapshotMoveData: true</code>) or file system backup. Recovery time depends on backup restore speed and DNS propagation.</p>
 <p><strong>Active-active:</strong> Both regions handle production traffic simultaneously. Application state synchronizes continuously (database replication, event streaming, or shared storage). During regional failure, traffic shifts to the remaining region. Recovery time depends on health check detection and DNS/load balancer failover speed.</p>
 <p>Active-passive costs less but requires longer recovery time. Active-active provides faster failover but doubles infrastructure cost and requires application-level state synchronization.</p>
 
@@ -2268,7 +2269,8 @@ The goal is simple: repeatable recovery procedures you have already tested, not 
 </span></span><span class="line"><span class="cl">kubectl cluster-info
 </span></span><span class="line"><span class="cl">
 </span></span><span class="line"><span class="cl"><span class="nb">echo</span> <span class="s2">&#34;2) Trigger restore from latest Velero backup&#34;</span>
-</span></span><span class="line"><span class="cl">velero restore create dr-<span class="k">$(</span>date +%Y%m%d-%H%M<span class="k">)</span> --from-backup <span class="s2">&#34;</span><span class="k">$(</span>velero backup get -o name <span class="p">|</span> tail -n1 <span class="p">|</span> cut -d/ -f2<span class="k">)</span><span class="s2">&#34;</span>
+</span></span><span class="line"><span class="cl"><span class="nv">LATEST_BACKUP</span><span class="o">=</span><span class="s2">&#34;</span><span class="k">$(</span>velero backup get -o json <span class="p">|</span> jq -r <span class="s1">&#39;[(.items // [.])[] | select(.status.phase == &#34;Completed&#34;)] | sort_by(.status.completionTimestamp) | last | .metadata.name&#39;</span><span class="k">)</span><span class="s2">&#34;</span>
+</span></span><span class="line"><span class="cl">velero restore create <span class="s2">&#34;dr-</span><span class="k">$(</span>date +%Y%m%d-%H%M<span class="k">)</span><span class="s2">&#34;</span> --from-backup <span class="s2">&#34;</span><span class="nv">$LATEST_BACKUP</span><span class="s2">&#34;</span> --wait
 </span></span><span class="line"><span class="cl">
 </span></span><span class="line"><span class="cl"><span class="nb">echo</span> <span class="s2">&#34;3) Switch Traffic Manager endpoint&#34;</span>
 </span></span><span class="line"><span class="cl">az network traffic-manager endpoint update --resource-group <span class="s2">&#34;</span><span class="nv">$TM_RG</span><span class="s2">&#34;</span> --profile-name <span class="s2">&#34;</span><span class="nv">$TM_PROFILE</span><span class="s2">&#34;</span> --name endpoint-eastus --type azureEndpoints --endpoint-status Disabled
@@ -2316,7 +2318,7 @@ The goal is simple: repeatable recovery procedures you have already tested, not 
 <li>Regional failure occurs now</li>
 <li><strong>Data loss: 2 hours</strong> (time since last backup)</li>
 </ul>
-<p>If business requirements demand 15-minute RPO, 4-hour backup intervals will not meet SLOs. You need hourly backups, application-level replication, or continuous event streaming to secondary region.</p>
+<p>If business requirements demand 15-minute RPO, 4-hour backup intervals will not meet SLOs. You need backups at least every 15 minutes, application-level replication, or continuous event streaming to secondary region.</p>
 
 
 
