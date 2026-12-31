@@ -4,10 +4,176 @@
   <subtitle>Opinionated .NET, Azure and DevOps engineering. Hard-won lessons from production, no tutorials.</subtitle><link href="https://daily-devops.net/feed.atom" rel="self" type="application/atom+xml"/>
   <link href="https://daily-devops.net/" rel="alternate" type="text/html"/>
   <id>https://daily-devops.net/feed.atom</id>
-  <updated>2026-12-30T15:06:38+01:00</updated>
+  <updated>2026-12-31T15:06:08+01:00</updated>
   <icon>https://daily-devops.net/images/logo_hu_efe31aa741c829b7.png</icon>
   <logo>https://daily-devops.net/images/logo_hu_efe31aa741c829b7.png</logo>
   <rights>© 2026 Daily DevOps &amp; .NET</rights>
+  <entry>
+    <title>Found on NuGet: StrongIdAnalyzer Guards Guids Without Wrappers</title>
+    <link href="https://daily-devops.net/posts/found-on-nuget-strongidanalyzer/" rel="alternate" type="text/html"/>
+    <id>https://daily-devops.net/posts/found-on-nuget-strongidanalyzer/</id>
+    <published>2026-12-31T15:00:00+01:00</published>
+    <updated>2026-12-31T15:06:08+01:00</updated>
+    <summary>StrongIdAnalyzer by Simon Cropp keeps IDs as Guid and int yet flags swapped ones at build time. How it decides, where it stays silent, and a verdict.</summary>
+    <author>
+      <name>Martin Stühmer</name><email>martin@daily-devops.net</email>
+      <uri>https://daily-devops.net/authors/martin/</uri>
+    </author>
+    <category term="dotnet" label=".NET"/>
+    <category term="nuget" label="NuGet"/>
+    <category term="hidden-gems" label="Hidden Gems"/>
+    <category term="opensource" label="Open Source"/>
+    <category term="analyzers" label="Analyzers"/>
+    <category term="codequality" label="Code Quality"/>
+    <content type="html"><![CDATA[<p>Found on NuGet looks at one package per post: what it solves, how it behaves in code, how healthy it is, and a verdict. First up is <a href="https://github.com/SimonCropp/StrongIdAnalyzer" target="_blank" rel="noopener external noreferrer">StrongIdAnalyzer</a> by Simon Cropp, a Roslyn analyzer that leaves every <code>Guid</code> a <code>Guid</code> and makes the compiler complain when a customer&rsquo;s ID lands in an order&rsquo;s slot.</p>
+<p>Disclosure: my colleagues and I maintain NetEvolve.Ids, a wrapper-type generator I describe in <a href="https://daily-devops.net/posts/strongly-typed-ids-1-primitive-obsession/">Why an OrderId Is Not a Guid</a>, so this is a competing approach. I starred the repository, have no relationship with the maintainer, and nobody sponsors this post.</p>
+
+
+
+
+<h2 id="the-bug-again"><a href="https://daily-devops.net/posts/found-on-nuget-strongidanalyzer/#the-bug-again" title="The bug, again">The bug, again</a></h2>
+<p>Here is the bug:</p>
+<div class="highlight"><pre tabindex="0" class="chroma"><code class="language-csharp" data-lang="csharp"><span class="line"><span class="cl"><span class="kd">public</span> <span class="n">Order</span><span class="p">?</span> <span class="n">GetOrder</span><span class="p">(</span><span class="n">Guid</span> <span class="n">customerId</span><span class="p">,</span> <span class="n">Guid</span> <span class="n">orderId</span><span class="p">)</span> <span class="p">=&gt;</span> <span class="n">_repository</span><span class="p">.</span><span class="n">Load</span><span class="p">(</span><span class="n">customerId</span><span class="p">,</span> <span class="n">orderId</span><span class="p">);</span>
+</span></span><span class="line"><span class="cl">
+</span></span><span class="line"><span class="cl"><span class="n">GetOrder</span><span class="p">(</span><span class="n">orderId</span><span class="p">,</span> <span class="n">customerId</span><span class="p">);</span> <span class="c1">// compiles</span>
+</span></span></code></pre></div><p>A wrapper struct fixes this by making <code>OrderId</code> a type. The analyzer leaves the types alone and attaches an identity to each declaration instead. It is a development dependency (<code>dotnet add package StrongIdAnalyzer --version 1.8.1</code>), and this is the smallest program that shows it. I compiled it with .NET SDK 11.0.101 against <code>net10.0</code>, and it contains no attributes at all:</p>
+<div class="highlight"><pre tabindex="0" class="chroma"><code class="language-csharp" data-lang="csharp"><span class="line"><span class="cl"><span class="kt">var</span> <span class="n">repo</span> <span class="p">=</span> <span class="k">new</span> <span class="n">OrderRepository</span><span class="p">();</span>
+</span></span><span class="line"><span class="cl">
+</span></span><span class="line"><span class="cl"><span class="kd">static</span> <span class="n">Order</span><span class="p">?</span> <span class="n">Handle</span><span class="p">(</span><span class="n">OrderRepository</span> <span class="n">repo</span><span class="p">,</span> <span class="n">Guid</span> <span class="n">customerId</span><span class="p">,</span> <span class="n">Guid</span> <span class="n">orderId</span><span class="p">)</span> <span class="p">=&gt;</span>
+</span></span><span class="line"><span class="cl">    <span class="n">repo</span><span class="p">.</span><span class="n">GetOrder</span><span class="p">(</span><span class="n">orderId</span><span class="p">,</span> <span class="n">customerId</span><span class="p">);</span>
+</span></span><span class="line"><span class="cl">
+</span></span><span class="line"><span class="cl"><span class="kd">public</span> <span class="k">record</span> <span class="nc">Order</span><span class="p">(</span><span class="n">Guid</span> <span class="n">Id</span><span class="p">);</span>
+</span></span><span class="line"><span class="cl">
+</span></span><span class="line"><span class="cl"><span class="kd">public</span> <span class="k">class</span> <span class="nc">OrderRepository</span>
+</span></span><span class="line"><span class="cl"><span class="p">{</span>
+</span></span><span class="line"><span class="cl">    <span class="kd">public</span> <span class="n">Order</span><span class="p">?</span> <span class="n">GetOrder</span><span class="p">(</span><span class="n">Guid</span> <span class="n">customerId</span><span class="p">,</span> <span class="n">Guid</span> <span class="n">orderId</span><span class="p">)</span> <span class="p">=&gt;</span> <span class="kc">null</span><span class="p">;</span>
+</span></span><span class="line"><span class="cl"><span class="p">}</span>
+</span></span></code></pre></div><p>The build reports two warnings (shortened, line numbers and help links removed):</p>
+<div class="highlight"><pre tabindex="0" class="chroma"><code class="language-text" data-lang="text"><span class="line"><span class="cl">warning SIA001: parameter &#39;orderId&#39; of &#39;Handle&#39; is [Id&lt;Order&gt;] and flows to parameter &#39;customerId&#39;
+</span></span><span class="line"><span class="cl">  of &#39;OrderRepository.GetOrder&#39;, which is [Id(&#34;Customer&#34;)]. Fix: apply [Id&lt;Order&gt;] to parameter
+</span></span><span class="line"><span class="cl">  &#39;customerId&#39; of &#39;OrderRepository.GetOrder&#39;, or pass a value tagged [Id(&#34;Customer&#34;)].
+</span></span><span class="line"><span class="cl">warning SIA001: parameter &#39;customerId&#39; of &#39;Handle&#39; is [Id(&#34;Customer&#34;)] and flows to parameter
+</span></span><span class="line"><span class="cl">  &#39;orderId&#39; of &#39;OrderRepository.GetOrder&#39;, which is [Id&lt;Order&gt;]. ...
+</span></span></code></pre></div><p>Nobody wrote <code>[Id]</code> anywhere; the analyzer read the names. <code>orderId</code> means &ldquo;Order&rdquo;, and because a type called <code>Order</code> exists in scope, the message even offers the generic form <code>[Id&lt;Order&gt;]</code>. No <code>Customer</code> type exists in this sample, so it falls back to the string form.</p>
+
+
+
+
+<h2 id="what-the-readme-headline-does-not-say"><a href="https://daily-devops.net/posts/found-on-nuget-strongidanalyzer/#what-the-readme-headline-does-not-say" title="What the README headline does not say">What the README headline does not say</a></h2>
+<p>SIA001 is a warning by default (<code>DiagnosticSeverity.Warning</code> in <code>Rules.cs</code>), so my sample built and ran. One line in <code>.editorconfig</code> raises it, and the same swap then failed the build with two errors. The code fixes ship in the package, and according to the README, <code>dotnet format analyzers --diagnostics SIA002 SIA003 SIA005 SIA006 SIA009 SIA010</code> applies the mechanical ones without an IDE (I did not run that).</p>
+<div class="highlight"><pre tabindex="0" class="chroma"><code class="language-ini" data-lang="ini"><span class="line"><span class="cl"><span class="k">[*.cs]</span>
+</span></span><span class="line"><span class="cl"><span class="na">dotnet_diagnostic.SIA001.severity</span> <span class="o">=</span> <span class="s">error</span>
+</span></span></code></pre></div><p>What surprised me more was how far the resolver follows a value. A local initialized from a tagged property carries that ID, so <code>var o = order.Id; repo.Load(o, ...)</code> reports SIA001. <code>await</code> on a method with <code>[return: Id(&quot;Order&quot;)]</code> reports, and so does <code>.First()</code> over a <code>[Id(&quot;Order&quot;)] List&lt;Guid&gt;</code>. <code>[assembly: ExternalId(typeof(Process), nameof(Process.Id), &quot;Process&quot;)]</code> makes <code>Process.Id</code> a tagged source, and assigning it to a <code>Job.JobId</code> property reports SIA001. All of this is observed.</p>
+<p>Two options widen the convention: with <code>strongidanalyzer.infer_suffix_ids = true</code>, <code>sourceProductId</code> reads as &ldquo;Product&rdquo; once a <code>Product</code> type with an <code>Id</code> exists (without the flag it reads as &ldquo;SourceProduct&rdquo;), and with <code>strongidanalyzer.infer_wrapper_ids = true</code>, reading <code>.Value</code> of a <code>readonly record struct OrderId(Guid Value)</code> into a <code>Product</code> slot reports SIA001 (without the flag the same line reports SIA002, &ldquo;has no [Id]&rdquo;).</p>
+<p>Across assembly boundaries the picture changes. I put two repositories into a library with the analyzer installed: <code>Load(Guid customerId, Guid orderId)</code> and <code>Load([Id(&quot;Customer&quot;)] Guid customerId, [Id(&quot;Order&quot;)] Guid orderId)</code>. Calling both with swapped arguments from the application, the convention-named one gave no diagnostic and the tagged one gave two SIA001 warnings. The README documents the first half on purpose: names of members in referenced metadata never get a convention ID, because otherwise every library property named <code>Id</code> would carry an ID its consumer cannot change. With a library <code>Order { Guid Id; Guid CustomerId; }</code>, reading <code>order.Id</code> still resolved to &ldquo;Order&rdquo; through the receiver&rsquo;s type name, while <code>order.CustomerId</code> carried nothing, so of two wrong arguments, one was reported. A <code>netstandard2.0</code> library with <code>LangVersion</code> 7.3 and the analyzer reported the same convention-based swap. The <code>global using StrongIdAnalyzer;</code> is emitted from C# 10 on, and the generic form <code>[Id&lt;Order&gt;]</code> needs C# 11; below that the string form works (README and the generator&rsquo;s comments).</p>
+
+
+
+
+<h2 id="under-the-hood-names-and-immediate-sources"><a href="https://daily-devops.net/posts/found-on-nuget-strongidanalyzer/#under-the-hood-names-and-immediate-sources" title="Under the hood: names and immediate sources">Under the hood: names and immediate sources</a></h2>
+<p>There is no whole-program data flow. <code>IdMismatchAnalyzer</code> registers operation actions for arguments, simple assignments, property and field initializers, binary operations and loops, and for each one it asks the same question twice: which ID does the value come from, and which does the target expect? The README gives the order in which sources are consulted (I only exercised some of them): an <code>[assembly: ExternalId(...)]</code> mapping first, then an explicit <code>[Id]</code> or <code>[UnionId]</code> on the symbol, an attribute inherited through overrides and implementations, record primary-constructor parameters, wrapper types (opt-in), and finally the naming convention, where a member named <code>Id</code> takes its containing type&rsquo;s name and <code>&lt;Xxx&gt;Id</code> takes <code>Xxx</code>.</p>
+<p><code>IdAttribute</code> is generated as an internal type into every project that references the package. The analyzer therefore matches explicit tags by metadata name plus the root namespace <code>StrongIdAnalyzer</code> (<code>IsNamed</code>), which is what lets tags cross assemblies and why NetEvolve&rsquo;s own <code>[Id&lt;T&gt;]</code> is never misread as a tag. The package is an analyzer assembly for <code>netstandard2.0</code> built against <code>Microsoft.CodeAnalysis.CSharp</code> 4.11.0, with the code fixes in a second assembly. Nothing ships at runtime, so trimming and AOT do not apply.</p>
+
+
+
+
+<h2 id="where-it-deliberately-stays-silent"><a href="https://daily-devops.net/posts/found-on-nuget-strongidanalyzer/#where-it-deliberately-stays-silent" title="Where it deliberately stays silent">Where it deliberately stays silent</a></h2>
+<p>Four shapes passed my probe without a diagnostic. The README lists each as intentional: ternaries, casts and locals are &ldquo;intentionally <code>Unknown</code>&rdquo; to keep noise low, and tagging a local by its name would &ldquo;invent identities the RHS can&rsquo;t back up&rdquo;.</p>
+<div class="highlight"><pre tabindex="0" class="chroma"><code class="language-csharp" data-lang="csharp"><span class="line"><span class="cl"><span class="c1">// Both locals come from Guid.NewGuid(), so neither carries an ID.</span>
+</span></span><span class="line"><span class="cl"><span class="n">repo</span><span class="p">.</span><span class="n">Load</span><span class="p">(</span><span class="n">orderFromGuid</span><span class="p">,</span> <span class="n">customerFromGuid</span><span class="p">);</span>                        <span class="c1">// silent</span>
+</span></span><span class="line"><span class="cl">
+</span></span><span class="line"><span class="cl"><span class="c1">// A conditional over two tagged properties collapses to unknown.</span>
+</span></span><span class="line"><span class="cl"><span class="n">repo</span><span class="p">.</span><span class="n">Load</span><span class="p">(</span><span class="n">cond</span> <span class="p">?</span> <span class="n">order</span><span class="p">.</span><span class="n">CustomerId</span> <span class="p">:</span> <span class="n">order</span><span class="p">.</span><span class="n">Id</span><span class="p">,</span> <span class="n">order</span><span class="p">.</span><span class="n">Id</span><span class="p">);</span>           <span class="c1">// silent</span>
+</span></span><span class="line"><span class="cl">
+</span></span><span class="line"><span class="cl"><span class="c1">// A cast chain through object, and a Guid that came out of JSON.</span>
+</span></span><span class="line"><span class="cl"><span class="n">repo</span><span class="p">.</span><span class="n">Load</span><span class="p">(</span><span class="n">order</span><span class="p">.</span><span class="n">CustomerId</span><span class="p">,</span> <span class="p">(</span><span class="n">Guid</span><span class="p">)(</span><span class="kt">object</span><span class="p">)</span><span class="n">order</span><span class="p">.</span><span class="n">CustomerId</span><span class="p">);</span>       <span class="c1">// silent</span>
+</span></span><span class="line"><span class="cl"><span class="kt">var</span> <span class="n">parsed</span> <span class="p">=</span> <span class="n">JsonSerializer</span><span class="p">.</span><span class="n">Deserialize</span><span class="p">&lt;</span><span class="n">Guid</span><span class="p">&gt;(</span><span class="n">json</span><span class="p">);</span>
+</span></span><span class="line"><span class="cl"><span class="n">repo</span><span class="p">.</span><span class="n">Load</span><span class="p">(</span><span class="n">order</span><span class="p">.</span><span class="n">CustomerId</span><span class="p">,</span> <span class="n">parsed</span><span class="p">);</span>                               <span class="c1">// silent</span>
+</span></span></code></pre></div><p>A local that is assigned a second time (<code>var r = order.Id; r = order.Id; repo.Load(r, order.Id);</code>) stayed silent too, which matches the README. So did <code>repo.ByKey.Keys.First()</code> on a <code>[Id(&quot;Order&quot;)] Dictionary&lt;Guid, Guid&gt;</code>: the README says a tag on a <code>Dictionary</code> or tuple is ignored because key and value cannot be told apart. These are design decisions, not defects. They do mean the swap is caught when the arguments come from tagged members or parameters and missed when both come from <code>Guid.NewGuid()</code>, so the coverage you get depends on the shapes in your code.</p>
+
+
+
+
+<h2 id="how-it-compares"><a href="https://daily-devops.net/posts/found-on-nuget-strongidanalyzer/#how-it-compares" title="How it compares">How it compares</a></h2>
+<p>At runtime, the analyzer leaves <code>Guid</code>, <code>int</code> and <code>string</code> untouched, so serializers, ORMs and model binders need nothing, while a wrapper struct per ID needs integration for each of those stacks. In existing code you tag incrementally and the convention covers most of it, whereas a wrapper touches every call site. Enforcement is the other way around: StrongIdAnalyzer gives a warning by default and an error if you configure it, and a wrapper is a compiler error always. Locals, ternaries, casts and JSON are not tracked by the analyzer but are checked by the compiler for wrappers (an explicit cast still compiles). Across assemblies the analyzer relies on explicit tags, the receiver-type <code>Id</code> and <code>ExternalId</code>, while with a wrapper the type travels with the API.</p>
+<p>The analyzer is the better choice in a few situations. It suits existing code with <code>Guid</code> columns, DTOs and message contracts, because there is no wrapper migration and no converters for EF Core, System.Text.Json or model binding (README). It suits projects stuck on <code>netstandard2.0</code>: it reported swaps there in my run, while NetEvolve.Ids needs .NET 8+ and SDK 10, so our generator does not compile there. It handles third-party IDs, since <code>ExternalId</code> tagged <code>Process.Id</code> in my run and the README uses it for Microsoft Graph&rsquo;s <code>User.Id</code>. During a migration, with the wrapper opt-in it checks the seams where wrappers meet raw <code>Guid</code>s, as observed above. Feedback is fast: code fixes ship, and it followed values through locals, <code>await</code> and LINQ. The README itself calls the package &ldquo;deliberately complementary&rdquo; to wrapper types, not a replacement.</p>
+<p>I also tried both packages in one project. <code>[Id&lt;Guid&gt;]</code> became ambiguous (CS0104, <code>NetEvolve.Ids.IdAttribute&lt;T&gt;</code> against <code>StrongIdAnalyzer.IdAttribute&lt;T&gt;</code>) because this package emits a <code>global using</code>. Writing <code>[NetEvolve.Ids.Id&lt;Guid&gt;]</code> fixed it, and after that both worked: a swapped pair of NetEvolve IDs gave CS1503 and a swapped pair of tagged <code>Guid</code>s gave SIA001.</p>
+
+
+
+
+<h2 id="health-check"><a href="https://daily-devops.net/posts/found-on-nuget-strongidanalyzer/#health-check" title="Health check">Health check</a></h2>
+<p>Read on 2026-12-20 from nuget.org and the GitHub API.</p>
+<table class="striped">
+	<thead>
+			<tr>
+					<th>Item</th>
+					<th>Value</th>
+			</tr>
+	</thead>
+	<tbody>
+			<tr>
+					<td>Latest version</td>
+					<td>1.8.1, published 2026-12-15</td>
+			</tr>
+			<tr>
+					<td>First release</td>
+					<td>0.1.0, 2026-04-18</td>
+			</tr>
+			<tr>
+					<td>Cadence</td>
+					<td>45 versions in eight months: 28 in the first month, 17 since</td>
+			</tr>
+			<tr>
+					<td>License</td>
+					<td>MIT</td>
+			</tr>
+			<tr>
+					<td>Target framework</td>
+					<td><code>netstandard2.0</code> analyzer and code fixes, no runtime assembly</td>
+			</tr>
+			<tr>
+					<td>Dependencies</td>
+					<td>none (<code>SuppressDependenciesWhenPacking</code>)</td>
+			</tr>
+			<tr>
+					<td>Total downloads</td>
+					<td>7,807</td>
+			</tr>
+			<tr>
+					<td>Contributors</td>
+					<td><a href="https://github.com/SimonCropp" target="_blank" rel="noopener external noreferrer">Simon Cropp</a> wrote 230 of 232 commits, two others one each</td>
+			</tr>
+			<tr>
+					<td>Issues</td>
+					<td>0 open, 3 closed; 31 stars</td>
+			</tr>
+			<tr>
+					<td>Tests</td>
+					<td>about 450 test methods by a search of the test project; BenchmarkDotNet projects in the repository</td>
+			</tr>
+			<tr>
+					<td>Signing</td>
+					<td>assemblies are not signed (<code>SignAssembly</code> false)</td>
+			</tr>
+	</tbody>
+</table>
+
+
+
+
+<h2 id="limits-and-when-not-to-use-it"><a href="https://daily-devops.net/posts/found-on-nuget-strongidanalyzer/#limits-and-when-not-to-use-it" title="Limits and when not to use it">Limits and when not to use it</a></h2>
+<p>The package is a lint, not a type. Anything that bypasses the compiler&rsquo;s operation tree (reflection, <code>object</code>, deserialization, <code>dynamic</code>) bypasses the check, and the silent shapes above are the price of low noise. Only code in projects that reference the package is checked, so every project needs it. Enforcement is a setting as well: without <code>severity = error</code> in a shared <code>.editorconfig</code>, CI will not stop anyone, and a wrapper does not depend on a configuration a teammate can override. Your naming also becomes your type system: <code>SourceProductId</code> is the &ldquo;SourceProduct&rdquo; ID unless you enable <code>infer_suffix_ids</code> or write a tag.</p>
+<p>The friction that bothered me most is tags on public API. Inside the library, SIA005 reported both explicit tags as redundant, because the naming convention already infers the same ID (SIA009 also asked for <code>[Id&lt;Order&gt;]</code>). Its <a href="https://github.com/SimonCropp/StrongIdAnalyzer/blob/main/docs/SIA005.md" target="_blank" rel="noopener external noreferrer">documentation</a> calls deletion &ldquo;the only fix&rdquo; and lists no exemption for public API. Deleting the tags would silence the check for every caller, as the convention-named repository showed. Setting <code>dotnet_diagnostic.SIA005.severity = none</code> in the library kept the tags, and the caller still got SIA001. None of the three issues on the repository covers it.</p>
+<p>Finally, one author wrote nearly all commits, and the repository is eight months old with 45 versions, so it is young. NuGet lists Cropp as owner of Verify, Fody and DiffEngine. Pin the version and read the milestones before each upgrade.</p>
+
+
+
+
+<h2 id="verdict"><a href="https://daily-devops.net/posts/found-on-nuget-strongidanalyzer/#verdict" title="Verdict">Verdict</a></h2>
+<p><strong>Trial.</strong> Use it in a real project, eyes open. The downside is small: no runtime footprint, no dependency, and removing the package leaves your code exactly as it was. The cost is recurring, because enforcement stops at what the analyzer can see, and the SIA005 handling for public libraries needs a deliberate decision. I would start with a mid-sized service on <code>Guid</code> IDs and set <code>SIA001</code> to <code>error</code> in the shared <code>.editorconfig</code>. It fits teams with existing code that cannot take a wrapper migration, and projects on older target frameworks. It is not a replacement for a type that the compiler enforces in new code, and it does not claim to be.</p>
+]]></content>
+  </entry>
   <entry>
     <title>One Less Thing: Why I Am Stepping Back as an MCT</title>
     <link href="https://daily-devops.net/posts/stepping-back-as-mct/" rel="alternate" type="text/html"/>
@@ -11548,316 +11714,6 @@ Replace built-in roles with custom role definitions scoped to minimum necessary 
 <p>Infrastructure as Code isn&rsquo;t optional for compliance in cloud environments. Manual configuration through the Azure Portal fundamentally cannot satisfy change control requirements. The moment you accept click-ops, you&rsquo;ve accepted non-compliance.</p>
 <p>Bicep makes compliance enforceable rather than aspirational. Your Git history becomes your audit trail. Your pull request reviews become your change approval process. Your CI/CD pipeline becomes your enforcement mechanism.</p>
 <p>The question isn&rsquo;t whether to implement IaC for compliance—it&rsquo;s whether you implement it proactively or after an audit finding forces your hand.</p>
-]]></content>
-  </entry>
-  <entry>
-    <title>Stop Deploying Garbage to Production
-</title>
-    <link href="https://daily-devops.net/posts/continuous-deployment-security-gates/" rel="alternate" type="text/html"/>
-    <id>https://daily-devops.net/posts/continuous-deployment-security-gates/</id>
-    <published>2026-03-26T17:00:00+01:00</published>
-    <updated>2026-12-29T21:05:35+01:00</updated>
-    <summary>Failing tests as warnings, secrets in Git, no approvals. Build GitHub Actions gates that enforce ISO 27001 A.8.25 and A.8.29 before production.
-</summary>
-    <author>
-      <name>Martin Stühmer</name><email>martin@daily-devops.net</email>
-      <uri>https://daily-devops.net/authors/martin/</uri>
-    </author>
-    <category term="iso-standards" label="ISO Standards"/>
-    <category term="security" label="Security"/>
-    <category term="github-actions" label="GitHub Actions"/>
-    <category term="devops" label="DevOps"/>
-    <category term="cicd" label="CI/CD"/>
-    <content type="html"><![CDATA[<p>Last month I watched a deployment workflow push code to production with three critical vulnerabilities, a failing integration test, and an API key hardcoded in plain text. The team&rsquo;s response? &ldquo;We&rsquo;ll fix it next sprint.&rdquo;</p>
-<p>Two weeks later, that API key was on GitHub&rsquo;s leaked secrets list. The vulnerabilities got exploited. And suddenly &ldquo;next sprint&rdquo; became &ldquo;incident response war room.&rdquo;</p>
-<p>This wasn&rsquo;t some junior developer&rsquo;s side project. This was an enterprise team at a company with security certifications, compliance officers, and a CISO who probably makes more than all of us combined.</p>
-<p>Here&rsquo;s what their pipeline—and probably yours—looks like:</p>
-<ul>
-<li>Failing tests treated as warnings, not blockers</li>
-<li>Vulnerability scans that run but never fail the build</li>
-<li>SAST (Static Application Security Testing) findings suppressed &ldquo;temporarily&rdquo;&hellip; for six months</li>
-<li>Secrets committed to Git because &ldquo;it&rsquo;s a private repo&rdquo;</li>
-<li>Zero approval gates between <code>git push</code> and production</li>
-<li>No rollback plan when everything catches fire</li>
-</ul>
-<p>Every single pattern on this list is a breach waiting to happen. And if you&rsquo;re ISO 27001 certified? These patterns also violate Controls A.8.25 and A.8.29—which means your certification is essentially fraudulent.</p>
-<p>Let me show you what secure deployment actually looks like.</p>
-
-
-
-
-<h2 id="the-ship-it-mentality-and-why-its-destroying-you"><a href="https://daily-devops.net/posts/continuous-deployment-security-gates/#the-ship-it-mentality-and-why-its-destroying-you" title="The &ldquo;Ship It&rdquo; Mentality (And Why It&rsquo;s Destroying You)">The &ldquo;Ship It&rdquo; Mentality (And Why It&rsquo;s Destroying You)</a></h2>
-<p>Here&rsquo;s what most deployment pipelines actually look like. I&rsquo;ve seen this exact pattern—or worse—at companies you&rsquo;ve definitely heard of:</p>
-<div class="highlight"><pre tabindex="0" class="chroma"><code class="language-yaml" data-lang="yaml"><span class="line"><span class="cl"><span class="nt">name</span><span class="p">:</span><span class="w"> </span><span class="l">YOLO Deploy</span><span class="w">
-</span></span></span><span class="line"><span class="cl"><span class="w">
-</span></span></span><span class="line"><span class="cl"><span class="nt">on</span><span class="p">:</span><span class="w">
-</span></span></span><span class="line"><span class="cl"><span class="w">  </span><span class="nt">push</span><span class="p">:</span><span class="w">
-</span></span></span><span class="line"><span class="cl"><span class="w">    </span><span class="nt">branches</span><span class="p">:</span><span class="w"> </span><span class="p">[</span><span class="l">main]</span><span class="w">
-</span></span></span><span class="line"><span class="cl"><span class="w">
-</span></span></span><span class="line"><span class="cl"><span class="nt">jobs</span><span class="p">:</span><span class="w">
-</span></span></span><span class="line"><span class="cl"><span class="w">  </span><span class="nt">deploy</span><span class="p">:</span><span class="w">
-</span></span></span><span class="line"><span class="cl"><span class="w">    </span><span class="nt">runs-on</span><span class="p">:</span><span class="w"> </span><span class="l">ubuntu-latest</span><span class="w">
-</span></span></span><span class="line"><span class="cl"><span class="w">    </span><span class="nt">steps</span><span class="p">:</span><span class="w">
-</span></span></span><span class="line"><span class="cl"><span class="w">      </span>- <span class="nt">uses</span><span class="p">:</span><span class="w"> </span><span class="l">actions/checkout@v4</span><span class="w">
-</span></span></span><span class="line"><span class="cl"><span class="w">      
-</span></span></span><span class="line"><span class="cl"><span class="w">      </span>- <span class="nt">name</span><span class="p">:</span><span class="w"> </span><span class="l">Run Tests</span><span class="w">
-</span></span></span><span class="line"><span class="cl"><span class="w">        </span><span class="nt">run</span><span class="p">:</span><span class="w"> </span><span class="l">npm test || echo &#34;Tests failed, deploying anyway&#34;</span><span class="w">
-</span></span></span><span class="line"><span class="cl"><span class="w">      
-</span></span></span><span class="line"><span class="cl"><span class="w">      </span><span class="c"># No vulnerability scanning. No SAST. No secrets detection.</span><span class="w">
-</span></span></span><span class="line"><span class="cl"><span class="w">      
-</span></span></span><span class="line"><span class="cl"><span class="w">      </span>- <span class="nt">name</span><span class="p">:</span><span class="w"> </span><span class="l">Deploy to Production</span><span class="w">
-</span></span></span><span class="line"><span class="cl"><span class="w">        </span><span class="nt">env</span><span class="p">:</span><span class="w">
-</span></span></span><span class="line"><span class="cl"><span class="w">          </span><span class="nt">API_KEY</span><span class="p">:</span><span class="w"> </span><span class="s2">&#34;sk-prod-abc123&#34;</span><span class="w">  </span><span class="c"># Hardcoded secret in Git history forever</span><span class="w">
-</span></span></span><span class="line"><span class="cl"><span class="w">        </span><span class="nt">run</span><span class="p">:</span><span class="w"> </span><span class="l">npm run deploy</span><span class="w">
-</span></span></span></code></pre></div><p><strong>What&rsquo;s catastrophically wrong here?</strong></p>
-<p><strong>Tests don&rsquo;t block anything.</strong> That <code>|| echo</code> pattern means failures get logged but deployment continues. You might as well not have tests at all.</p>
-<p><strong>No security scanning whatsoever.</strong> No vulnerability checks. No static analysis. No secrets detection. An attacker could commit a backdoor and your pipeline would cheerfully deploy it.</p>
-<p><strong>Secrets in plain text.</strong> That API key is now in your Git history. Forever. Even if you delete the file, anyone with repo access can find it. And if your repo ever gets leaked, cloned, or accessed by a compromised developer machine? Game over.</p>
-<p><strong>Zero approval gates.</strong> Push to main, deploy to production. No human verification. No &ldquo;are we sure about this?&rdquo; checkpoint. Just blind faith that the code works.</p>
-<p>This pipeline doesn&rsquo;t just violate security best practices—it violates ISO 27001 Controls A.8.25 (Secure development life cycle) and A.8.29 (Security testing in development and acceptance). If you have that certification and this is your pipeline, you&rsquo;re one audit away from losing it.</p>
-
-
-
-
-<h2 id="the-excuses-and-why-theyre-all-wrong"><a href="https://daily-devops.net/posts/continuous-deployment-security-gates/#the-excuses-and-why-theyre-all-wrong" title="The Excuses (And Why They&rsquo;re All Wrong)">The Excuses (And Why They&rsquo;re All Wrong)</a></h2>
-<p>I&rsquo;ve heard every rationalization for shipping without security gates. Let me save you the breath.</p>
-<p><strong>&ldquo;We&rsquo;re a startup—we&rsquo;ll add security later.&rdquo;</strong><br>
-No, you won&rsquo;t. Technical debt compounds. The &ldquo;later&rdquo; you&rsquo;re imagining never arrives because you&rsquo;re always shipping the next feature. Meanwhile, you&rsquo;re building on a foundation of sand. When you finally try to add security, you&rsquo;ll discover it requires rewriting half your infrastructure.</p>
-<p><strong>&ldquo;Security scanning slows us down.&rdquo;</strong><br>
-By 2-5 minutes. That&rsquo;s it. A proper security gate adds minutes to your pipeline. A breach costs weeks of incident response, customer notification, regulatory reporting, and reputation damage. You&rsquo;re not saving time—you&rsquo;re borrowing it at loan shark interest rates.</p>
-<p><strong>&ldquo;We trust our developers.&rdquo;</strong><br>
-Cool. I trust my developers too. I also know that trusted developers make mistakes. They commit secrets by accident. They copy-paste vulnerable code from Stack Overflow. They forget to update dependencies. Trust is not a security control. Automated scanning is.</p>
-<p><strong>&ldquo;The deadline is more important.&rdquo;</strong><br>
-Than what, exactly? Than not getting breached? Than keeping your certification? Than not explaining to your CEO why customer data is on the dark web? There is no deadline important enough to justify deploying unverified code to production.</p>
-<p>Here&rsquo;s the uncomfortable truth: Teams that bypass security gates don&rsquo;t have a velocity problem. They have a <strong>discipline problem</strong> dressed up as agility.</p>
-
-
-
-
-<h2 id="what-actual-security-looks-like"><a href="https://daily-devops.net/posts/continuous-deployment-security-gates/#what-actual-security-looks-like" title="What Actual Security Looks Like">What Actual Security Looks Like</a></h2>
-<p>Enough about what&rsquo;s broken. Here&rsquo;s a GitHub Actions workflow that actually protects your systems. Copy it. Use it. Stop deploying garbage.</p>
-<div class="highlight"><pre tabindex="0" class="chroma"><code class="language-yaml" data-lang="yaml"><span class="line"><span class="cl"><span class="nt">name</span><span class="p">:</span><span class="w"> </span><span class="l">Secure Deployment</span><span class="w">
-</span></span></span><span class="line"><span class="cl"><span class="w">
-</span></span></span><span class="line"><span class="cl"><span class="nt">on</span><span class="p">:</span><span class="w">
-</span></span></span><span class="line"><span class="cl"><span class="w">  </span><span class="nt">push</span><span class="p">:</span><span class="w">
-</span></span></span><span class="line"><span class="cl"><span class="w">    </span><span class="nt">branches</span><span class="p">:</span><span class="w"> </span><span class="p">[</span><span class="l">main]</span><span class="w">
-</span></span></span><span class="line"><span class="cl"><span class="w">  </span><span class="nt">pull_request</span><span class="p">:</span><span class="w">
-</span></span></span><span class="line"><span class="cl"><span class="w">    </span><span class="nt">branches</span><span class="p">:</span><span class="w"> </span><span class="p">[</span><span class="l">main]</span><span class="w">
-</span></span></span><span class="line"><span class="cl"><span class="w">
-</span></span></span><span class="line"><span class="cl"><span class="nt">permissions</span><span class="p">:</span><span class="w">
-</span></span></span><span class="line"><span class="cl"><span class="w">  </span><span class="nt">contents</span><span class="p">:</span><span class="w"> </span><span class="l">read</span><span class="w">
-</span></span></span><span class="line"><span class="cl"><span class="w">  </span><span class="nt">security-events</span><span class="p">:</span><span class="w"> </span><span class="l">write</span><span class="w">
-</span></span></span><span class="line"><span class="cl"><span class="w">
-</span></span></span><span class="line"><span class="cl"><span class="nt">jobs</span><span class="p">:</span><span class="w">
-</span></span></span><span class="line"><span class="cl"><span class="w">  </span><span class="c"># Gate 1: Tests must pass</span><span class="w">
-</span></span></span><span class="line"><span class="cl"><span class="w">  </span><span class="nt">tests</span><span class="p">:</span><span class="w">
-</span></span></span><span class="line"><span class="cl"><span class="w">    </span><span class="nt">runs-on</span><span class="p">:</span><span class="w"> </span><span class="l">ubuntu-latest</span><span class="w">
-</span></span></span><span class="line"><span class="cl"><span class="w">    </span><span class="nt">steps</span><span class="p">:</span><span class="w">
-</span></span></span><span class="line"><span class="cl"><span class="w">      </span>- <span class="nt">uses</span><span class="p">:</span><span class="w"> </span><span class="l">actions/checkout@v4</span><span class="w">
-</span></span></span><span class="line"><span class="cl"><span class="w">      </span>- <span class="nt">uses</span><span class="p">:</span><span class="w"> </span><span class="l">actions/setup-dotnet@v4</span><span class="w">
-</span></span></span><span class="line"><span class="cl"><span class="w">        </span><span class="nt">with</span><span class="p">:</span><span class="w">
-</span></span></span><span class="line"><span class="cl"><span class="w">          </span><span class="nt">dotnet-version</span><span class="p">:</span><span class="w"> </span><span class="s1">&#39;10.0.x&#39;</span><span class="w">
-</span></span></span><span class="line"><span class="cl"><span class="w">      </span>- <span class="nt">run</span><span class="p">:</span><span class="w"> </span><span class="l">dotnet test --configuration Release</span><span class="w">
-</span></span></span><span class="line"><span class="cl"><span class="w">
-</span></span></span><span class="line"><span class="cl"><span class="w">  </span><span class="c"># Gate 2: No vulnerable dependencies</span><span class="w">
-</span></span></span><span class="line"><span class="cl"><span class="w">  </span><span class="nt">dependency-scan</span><span class="p">:</span><span class="w">
-</span></span></span><span class="line"><span class="cl"><span class="w">    </span><span class="nt">runs-on</span><span class="p">:</span><span class="w"> </span><span class="l">ubuntu-latest</span><span class="w">
-</span></span></span><span class="line"><span class="cl"><span class="w">    </span><span class="nt">needs</span><span class="p">:</span><span class="w"> </span><span class="l">tests</span><span class="w">
-</span></span></span><span class="line"><span class="cl"><span class="w">    </span><span class="nt">steps</span><span class="p">:</span><span class="w">
-</span></span></span><span class="line"><span class="cl"><span class="w">      </span>- <span class="nt">uses</span><span class="p">:</span><span class="w"> </span><span class="l">actions/checkout@v4</span><span class="w">
-</span></span></span><span class="line"><span class="cl"><span class="w">      </span>- <span class="nt">run</span><span class="p">:</span><span class="w"> </span><span class="p">|</span><span class="sd">
-</span></span></span><span class="line"><span class="cl"><span class="sd">          set -o pipefail
-</span></span></span><span class="line"><span class="cl"><span class="sd">          dotnet restore
-</span></span></span><span class="line"><span class="cl"><span class="sd">          dotnet list package --vulnerable --include-transitive 2&gt;&amp;1 | tee vuln.txt
-</span></span></span><span class="line"><span class="cl"><span class="sd">          if grep -q &#34;has the following vulnerable packages&#34; vuln.txt; then exit 1; fi</span><span class="w">
-</span></span></span><span class="line"><span class="cl"><span class="w">
-</span></span></span><span class="line"><span class="cl"><span class="w">  </span><span class="c"># Gate 3: SAST analysis</span><span class="w">
-</span></span></span><span class="line"><span class="cl"><span class="w">  </span><span class="nt">code-scanning</span><span class="p">:</span><span class="w">
-</span></span></span><span class="line"><span class="cl"><span class="w">    </span><span class="nt">runs-on</span><span class="p">:</span><span class="w"> </span><span class="l">ubuntu-latest</span><span class="w">
-</span></span></span><span class="line"><span class="cl"><span class="w">    </span><span class="nt">needs</span><span class="p">:</span><span class="w"> </span><span class="l">tests</span><span class="w">
-</span></span></span><span class="line"><span class="cl"><span class="w">    </span><span class="nt">steps</span><span class="p">:</span><span class="w">
-</span></span></span><span class="line"><span class="cl"><span class="w">      </span>- <span class="nt">uses</span><span class="p">:</span><span class="w"> </span><span class="l">actions/checkout@v4</span><span class="w">
-</span></span></span><span class="line"><span class="cl"><span class="w">      </span>- <span class="nt">uses</span><span class="p">:</span><span class="w"> </span><span class="l">github/codeql-action/init@v3</span><span class="w">
-</span></span></span><span class="line"><span class="cl"><span class="w">        </span><span class="nt">with</span><span class="p">:</span><span class="w">
-</span></span></span><span class="line"><span class="cl"><span class="w">          </span><span class="nt">languages</span><span class="p">:</span><span class="w"> </span><span class="s1">&#39;csharp&#39;</span><span class="w">
-</span></span></span><span class="line"><span class="cl"><span class="w">      </span>- <span class="nt">uses</span><span class="p">:</span><span class="w"> </span><span class="l">github/codeql-action/autobuild@v3</span><span class="w">
-</span></span></span><span class="line"><span class="cl"><span class="w">      </span>- <span class="nt">uses</span><span class="p">:</span><span class="w"> </span><span class="l">github/codeql-action/analyze@v3</span><span class="w">
-</span></span></span><span class="line"><span class="cl"><span class="w">
-</span></span></span><span class="line"><span class="cl"><span class="w">  </span><span class="c"># Gate 4: No hardcoded secrets</span><span class="w">
-</span></span></span><span class="line"><span class="cl"><span class="w">  </span><span class="nt">secrets-scan</span><span class="p">:</span><span class="w">
-</span></span></span><span class="line"><span class="cl"><span class="w">    </span><span class="nt">runs-on</span><span class="p">:</span><span class="w"> </span><span class="l">ubuntu-latest</span><span class="w">
-</span></span></span><span class="line"><span class="cl"><span class="w">    </span><span class="nt">needs</span><span class="p">:</span><span class="w"> </span><span class="l">tests</span><span class="w">
-</span></span></span><span class="line"><span class="cl"><span class="w">    </span><span class="nt">steps</span><span class="p">:</span><span class="w">
-</span></span></span><span class="line"><span class="cl"><span class="w">      </span>- <span class="nt">uses</span><span class="p">:</span><span class="w"> </span><span class="l">actions/checkout@v4</span><span class="w">
-</span></span></span><span class="line"><span class="cl"><span class="w">        </span><span class="nt">with</span><span class="p">:</span><span class="w">
-</span></span></span><span class="line"><span class="cl"><span class="w">          </span><span class="nt">fetch-depth</span><span class="p">:</span><span class="w"> </span><span class="m">0</span><span class="w">
-</span></span></span><span class="line"><span class="cl"><span class="w">      </span>- <span class="nt">uses</span><span class="p">:</span><span class="w"> </span><span class="l">trufflesecurity/trufflehog@v3.82.13</span><span class="w">
-</span></span></span><span class="line"><span class="cl"><span class="w">
-</span></span></span><span class="line"><span class="cl"><span class="w">  </span><span class="c"># Staging: All gates must pass</span><span class="w">
-</span></span></span><span class="line"><span class="cl"><span class="w">  </span><span class="nt">deploy-staging</span><span class="p">:</span><span class="w">
-</span></span></span><span class="line"><span class="cl"><span class="w">    </span><span class="nt">runs-on</span><span class="p">:</span><span class="w"> </span><span class="l">ubuntu-latest</span><span class="w">
-</span></span></span><span class="line"><span class="cl"><span class="w">    </span><span class="nt">needs</span><span class="p">:</span><span class="w"> </span><span class="p">[</span><span class="l">tests, dependency-scan, code-scanning, secrets-scan]</span><span class="w">
-</span></span></span><span class="line"><span class="cl"><span class="w">    </span><span class="nt">if</span><span class="p">:</span><span class="w"> </span><span class="l">github.event_name == &#39;push&#39;</span><span class="w"> </span><span class="c"># never deploy from a pull request</span><span class="w">
-</span></span></span><span class="line"><span class="cl"><span class="w">    </span><span class="nt">environment</span><span class="p">:</span><span class="w"> </span><span class="l">staging</span><span class="w">
-</span></span></span><span class="line"><span class="cl"><span class="w">    </span><span class="nt">steps</span><span class="p">:</span><span class="w">
-</span></span></span><span class="line"><span class="cl"><span class="w">      </span>- <span class="nt">uses</span><span class="p">:</span><span class="w"> </span><span class="l">actions/checkout@v4</span><span class="w">
-</span></span></span><span class="line"><span class="cl"><span class="w">      </span>- <span class="nt">run</span><span class="p">:</span><span class="w"> </span><span class="l">dotnet publish -c Release -o ./publish</span><span class="w">
-</span></span></span><span class="line"><span class="cl"><span class="w">      </span>- <span class="nt">run</span><span class="p">:</span><span class="w"> </span><span class="l">echo &#34;Deploy to staging&#34;</span><span class="w">
-</span></span></span><span class="line"><span class="cl"><span class="w">
-</span></span></span><span class="line"><span class="cl"><span class="w">  </span><span class="c"># Production: Requires manual approval via GitHub Environment</span><span class="w">
-</span></span></span><span class="line"><span class="cl"><span class="w">  </span><span class="nt">deploy-production</span><span class="p">:</span><span class="w">
-</span></span></span><span class="line"><span class="cl"><span class="w">    </span><span class="nt">runs-on</span><span class="p">:</span><span class="w"> </span><span class="l">ubuntu-latest</span><span class="w">
-</span></span></span><span class="line"><span class="cl"><span class="w">    </span><span class="nt">needs</span><span class="p">:</span><span class="w"> </span><span class="l">deploy-staging</span><span class="w">
-</span></span></span><span class="line"><span class="cl"><span class="w">    </span><span class="nt">environment</span><span class="p">:</span><span class="w"> </span><span class="l">production </span><span class="w"> </span><span class="c"># This enforces manual approval</span><span class="w">
-</span></span></span><span class="line"><span class="cl"><span class="w">    </span><span class="nt">steps</span><span class="p">:</span><span class="w">
-</span></span></span><span class="line"><span class="cl"><span class="w">      </span>- <span class="nt">uses</span><span class="p">:</span><span class="w"> </span><span class="l">actions/checkout@v4</span><span class="w">
-</span></span></span><span class="line"><span class="cl"><span class="w">      </span>- <span class="nt">run</span><span class="p">:</span><span class="w"> </span><span class="l">dotnet publish -c Release -o ./publish</span><span class="w">
-</span></span></span><span class="line"><span class="cl"><span class="w">      </span>- <span class="nt">run</span><span class="p">:</span><span class="w"> </span><span class="l">echo &#34;Deploy to production&#34;</span><span class="w">
-</span></span></span><span class="line"><span class="cl"><span class="w">      
-</span></span></span><span class="line"><span class="cl"><span class="w">      </span><span class="c"># Audit trail for compliance evidence</span><span class="w">
-</span></span></span><span class="line"><span class="cl"><span class="w">      </span>- <span class="nt">run</span><span class="p">:</span><span class="w"> </span><span class="p">|</span><span class="sd">
-</span></span></span><span class="line"><span class="cl"><span class="sd">          echo &#34;Deployed by: ${{ github.actor }}&#34;
-</span></span></span><span class="line"><span class="cl"><span class="sd">          echo &#34;Commit: ${{ github.sha }}&#34;
-</span></span></span><span class="line"><span class="cl"><span class="sd">          echo &#34;Timestamp: $(date -Iseconds)&#34;</span><span class="w">
-</span></span></span></code></pre></div><p><strong>Why this actually works:</strong></p>
-<p><strong>Every gate is mandatory.</strong> The <code>needs</code> chain means production deployment literally cannot happen unless tests pass, vulnerabilities are clean, the CodeQL analysis completes, and no secrets are detected. The CodeQL job itself stays green when it finds alerts: add a code scanning merge protection rule for <code>main</code> so that critical findings block the pull request. There&rsquo;s no <code>continue-on-error</code> escape hatch.</p>
-<p><strong>Secrets stay secret.</strong> No credentials in the workflow file. GitHub environments handle authentication. The <code>permissions</code> block enforces least privilege—the workflow can only do what it absolutely needs.</p>
-<p><strong>Humans verify production deployments.</strong> The <code>environment: production</code> line triggers GitHub&rsquo;s environment protection rules. Someone has to explicitly approve before code hits production. That approval is recorded with the workflow run, which GitHub keeps for 90 days by default.</p>
-<p><strong>Audit trail is automatic.</strong> Every deployment records who approved it, what commit was deployed, and when. When auditors ask for evidence (and they will), you have it.</p>
-<p>This satisfies ISO 27001 Controls A.8.25 (Secure development life cycle) and A.8.29 (Security testing in development and acceptance). But more importantly, it prevents you from deploying exploitable code to production.</p>
-
-
-
-
-<h2 id="setting-up-the-approval-gate"><a href="https://daily-devops.net/posts/continuous-deployment-security-gates/#setting-up-the-approval-gate" title="Setting Up the Approval Gate">Setting Up the Approval Gate</a></h2>
-<p>That <code>environment: production</code> line is where the magic happens. Here&rsquo;s how to configure it:</p>
-<ol>
-<li><strong>Repository Settings → Environments → Create &ldquo;production&rdquo;</strong></li>
-<li><strong>Add protection rules:</strong>
-<ul>
-<li><strong>Required reviewers</strong>: 1-2 people who aren&rsquo;t the deployer (private repositories need GitHub Enterprise for this rule; on Free, Pro, and Team it only works in public repositories)</li>
-<li><strong>Deployment branches</strong>: <code>main</code> only (no deploying random feature branches)</li>
-<li><strong>Prevent self-review</strong>: You can&rsquo;t approve your own deployment</li>
-</ul>
-</li>
-</ol>
-<p>Now every production deployment requires a second pair of eyes. Someone has to look at the PR, verify the security gates passed, and explicitly click &ldquo;Approve.&rdquo;</p>
-<p>Is this slower than YOLO deploying? Yes, by about 30 seconds. Is it worth avoiding breaches and audit failures? Obviously.</p>
-
-
-
-
-<h2 id="the-evidence-trail-for-when-auditors-come-knocking"><a href="https://daily-devops.net/posts/continuous-deployment-security-gates/#the-evidence-trail-for-when-auditors-come-knocking" title="The Evidence Trail (For When Auditors Come Knocking)">The Evidence Trail (For When Auditors Come Knocking)</a></h2>
-<p>Auditors don&rsquo;t care about your intentions. They want proof. With this setup, you automatically generate:</p>
-<ul>
-<li><strong>Test execution logs</strong>: Every workflow run shows what tests ran and whether they passed</li>
-<li><strong>Vulnerability scan results</strong>: CodeQL findings, dependency audit reports, Dependabot alerts</li>
-<li><strong>Approval records</strong>: Who approved each production deployment, when, and for what commit</li>
-<li><strong>Deployment history</strong>: Timestamped record of every production push</li>
-</ul>
-<p>When an auditor asks &ldquo;How do you ensure security validation before deployment?&rdquo; you don&rsquo;t explain your process. You show them the GitHub Actions logs. Evidence beats explanation.</p>
-<p>Export these monthly, before GitHub&rsquo;s default 90-day retention deletes them. Keep them for at least three years. You&rsquo;ll need them.</p>
-
-
-
-
-<h2 id="ways-teams-screw-this-up"><a href="https://daily-devops.net/posts/continuous-deployment-security-gates/#ways-teams-screw-this-up" title="Ways Teams Screw This Up">Ways Teams Screw This Up</a></h2>
-
-
-
-
-<h3 id="the-continue-on-error-trap"><a href="https://daily-devops.net/posts/continuous-deployment-security-gates/#the-continue-on-error-trap" title="The &ldquo;continue-on-error&rdquo; Trap">The &ldquo;continue-on-error&rdquo; Trap</a></h3>
-<div class="highlight"><pre tabindex="0" class="chroma"><code class="language-yaml" data-lang="yaml"><span class="line"><span class="cl"><span class="c"># WRONG: Continuing on error defeats the entire purpose</span><span class="w">
-</span></span></span><span class="line"><span class="cl">- <span class="nt">name</span><span class="p">:</span><span class="w"> </span><span class="l">Security scan</span><span class="w">
-</span></span></span><span class="line"><span class="cl"><span class="w">  </span><span class="nt">run</span><span class="p">:</span><span class="w"> </span><span class="l">npm audit</span><span class="w">
-</span></span></span><span class="line"><span class="cl"><span class="w">  </span><span class="nt">continue-on-error</span><span class="p">:</span><span class="w"> </span><span class="kc">true</span><span class="w">
-</span></span></span></code></pre></div><p><strong>ISO violation:</strong> If the gate can be bypassed, it&rsquo;s not a control. Control A.8.25 requires enforced security measures, not suggestions.</p>
-<p><strong>Fix:</strong> Remove <code>continue-on-error</code>. If the scan finds issues, deployment <strong>must</strong> halt until remediated.</p>
-
-
-
-
-<h3 id="accidentally-logging-secrets"><a href="https://daily-devops.net/posts/continuous-deployment-security-gates/#accidentally-logging-secrets" title="Accidentally Logging Secrets">Accidentally Logging Secrets</a></h3>
-<div class="highlight"><pre tabindex="0" class="chroma"><code class="language-yaml" data-lang="yaml"><span class="line"><span class="cl"><span class="c"># WRONG: Secrets in environment variables are still visible in logs if misused</span><span class="w">
-</span></span></span><span class="line"><span class="cl">- <span class="nt">name</span><span class="p">:</span><span class="w"> </span><span class="l">Deploy</span><span class="w">
-</span></span></span><span class="line"><span class="cl"><span class="w">  </span><span class="nt">env</span><span class="p">:</span><span class="w">
-</span></span></span><span class="line"><span class="cl"><span class="w">    </span><span class="nt">API_KEY</span><span class="p">:</span><span class="w"> </span><span class="l">${{ secrets.API_KEY }}</span><span class="w">
-</span></span></span><span class="line"><span class="cl"><span class="w">  </span><span class="nt">run</span><span class="p">:</span><span class="w"> </span><span class="l">echo &#34;Using key ${API_KEY:0:8}...&#34; </span><span class="w"> </span><span class="c"># Logs part of the secret!</span><span class="w">
-</span></span></span></code></pre></div><p><strong>ISO violation:</strong> Control A.5.17 requires protection of authentication information. Accidental logging exposes secrets.</p>
-<p><strong>Fix:</strong> Never reference secrets in commands that might log them. Use secrets only in secure contexts:</p>
-<div class="highlight"><pre tabindex="0" class="chroma"><code class="language-yaml" data-lang="yaml"><span class="line"><span class="cl">- <span class="nt">name</span><span class="p">:</span><span class="w"> </span><span class="l">Deploy</span><span class="w">
-</span></span></span><span class="line"><span class="cl"><span class="w">  </span><span class="nt">env</span><span class="p">:</span><span class="w">
-</span></span></span><span class="line"><span class="cl"><span class="w">    </span><span class="nt">API_KEY</span><span class="p">:</span><span class="w"> </span><span class="l">${{ secrets.API_KEY }}</span><span class="w">
-</span></span></span><span class="line"><span class="cl"><span class="w">  </span><span class="nt">run</span><span class="p">:</span><span class="w"> </span><span class="l">./deploy.sh </span><span class="w"> </span><span class="c"># Script uses $API_KEY internally, never echoed</span><span class="w">
-</span></span></span></code></pre></div>
-
-
-
-<h3 id="no-rollback-plan"><a href="https://daily-devops.net/posts/continuous-deployment-security-gates/#no-rollback-plan" title="No Rollback Plan">No Rollback Plan</a></h3>
-<p>You deployed. It&rsquo;s broken. Now what? If your answer is &ldquo;panic,&rdquo; you&rsquo;ve already failed.</p>
-<p>Every production deployment needs a rollback strategy. Ideally automated—health check fails, previous version gets redeployed. At minimum, documented and tested.</p>
-
-
-
-
-<h3 id="deploying-from-random-branches"><a href="https://daily-devops.net/posts/continuous-deployment-security-gates/#deploying-from-random-branches" title="Deploying from Random Branches">Deploying from Random Branches</a></h3>
-<div class="highlight"><pre tabindex="0" class="chroma"><code class="language-yaml" data-lang="yaml"><span class="line"><span class="cl"><span class="c"># WRONG: Any branch can deploy to production</span><span class="w">
-</span></span></span><span class="line"><span class="cl"><span class="nt">on</span><span class="p">:</span><span class="w">
-</span></span></span><span class="line"><span class="cl"><span class="w">  </span><span class="nt">push</span><span class="p">:</span><span class="w">
-</span></span></span><span class="line"><span class="cl"><span class="w">    </span><span class="nt">branches</span><span class="p">:</span><span class="w"> </span><span class="p">[</span><span class="s1">&#39;**&#39;</span><span class="p">]</span><span class="w">
-</span></span></span></code></pre></div><p>If feature branches can deploy to production, your approval gates are meaningless. Someone can push to <code>my-feature-branch</code> and bypass every review.</p>
-<p><strong>Fix:</strong> Lock production deployments to <code>main</code> only. Use GitHub environment branch restrictions to enforce it.</p>
-
-
-
-
-<h2 id="going-further-because-compliance-is-the-floor-not-the-ceiling"><a href="https://daily-devops.net/posts/continuous-deployment-security-gates/#going-further-because-compliance-is-the-floor-not-the-ceiling" title="Going Further (Because Compliance Is the Floor, Not the Ceiling)">Going Further (Because Compliance Is the Floor, Not the Ceiling)</a></h2>
-<p>The workflow above is the minimum. Here&rsquo;s how to make it actually effective:</p>
-
-
-
-
-<h3 id="fail-on-real-thresholds"><a href="https://daily-devops.net/posts/continuous-deployment-security-gates/#fail-on-real-thresholds" title="Fail on Real Thresholds">Fail on Real Thresholds</a></h3>
-<ul>
-<li><strong>Code coverage:</strong> 70% minimum. Below that, you&rsquo;re guessing whether code works.</li>
-<li><strong>SAST severity:</strong> Block on critical and high. Medium can be warnings.</li>
-<li><strong>Dependencies:</strong> Zero critical CVEs (Common Vulnerabilities and Exposures). Period.</li>
-<li><strong>Secrets:</strong> Any detection = immediate failure. No exceptions.</li>
-</ul>
-
-
-
-
-<h3 id="catch-problems-earlier"><a href="https://daily-devops.net/posts/continuous-deployment-security-gates/#catch-problems-earlier" title="Catch Problems Earlier">Catch Problems Earlier</a></h3>
-<p>Security gates at deployment time are good. Security gates at commit time are better:</p>
-<ul>
-<li>Pre-commit hooks for secrets detection (find them before they hit the repo)</li>
-<li>PR checks for SAST and tests (fail fast, fix fast)</li>
-<li>Dependabot alerts enabled and actually triaged (not just ignored)</li>
-</ul>
-
-
-
-
-<h3 id="handle-exceptions-properly"><a href="https://daily-devops.net/posts/continuous-deployment-security-gates/#handle-exceptions-properly" title="Handle Exceptions Properly">Handle Exceptions Properly</a></h3>
-<p>Sometimes you genuinely need to deploy with a known medium-severity issue. That&rsquo;s fine—but document it:</p>
-<ul>
-<li>Written justification (why this can&rsquo;t wait)</li>
-<li>Approval from someone who isn&rsquo;t the developer</li>
-<li>Deadline for remediation (not &ldquo;someday&rdquo;)</li>
-<li>Tracked in your issue system</li>
-</ul>
-<p>The gate stays. You just document why you&rsquo;re accepting the risk.</p>
-
-
-
-
-<h2 id="stop-making-excuses"><a href="https://daily-devops.net/posts/continuous-deployment-security-gates/#stop-making-excuses" title="Stop Making Excuses">Stop Making Excuses</a></h2>
-<p>The workflow I showed you isn&rsquo;t complicated. It&rsquo;s maybe 70 lines of YAML. Copy it, adapt it to your stack, enforce it.</p>
-<p>What&rsquo;s hard isn&rsquo;t the technical implementation. What&rsquo;s hard is the discipline to keep the gates closed when someone with a title says &ldquo;we need to ship NOW.&rdquo;</p>
-<p>But here&rsquo;s what I&rsquo;ve learned from 15 years of watching deployments go wrong: <strong>the shortcuts always cost more than the delay</strong>. The security scan you skipped catches the vulnerability that gets exploited. The approval you bypassed would have noticed the breaking change. The rollback you didn&rsquo;t plan for becomes a 3 AM incident.</p>
-<p>Security gates aren&rsquo;t bureaucracy. They&rsquo;re the engineering discipline that separates professionals from gamblers.</p>
-<p>Implement them. Enforce them. Stop deploying garbage to production.</p>
 ]]></content>
   </entry>
 </feed>
