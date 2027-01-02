@@ -5,10 +5,212 @@
   <link href="https://daily-devops.net/authors/martin/feed.atom" rel="self" type="application/atom+xml"/>
   <link href="https://daily-devops.net/authors/martin/" rel="alternate" type="text/html"/>
   <id>https://daily-devops.net/authors/martin/feed.atom</id>
-  <updated>2026-12-31T15:06:08+01:00</updated>
+  <updated>2027-01-02T15:06:25+01:00</updated>
   <icon>https://daily-devops.net/images/logo_hu_efe31aa741c829b7.png</icon>
   <logo>https://daily-devops.net/images/logo_hu_efe31aa741c829b7.png</logo>
   <rights>© 2027 Daily DevOps &amp; .NET</rights>
+  <entry>
+    <title>Found on NuGet: ByteAether.Ulid vs Guid.CreateVersion7</title>
+    <link href="https://daily-devops.net/posts/found-on-nuget-byteaether-ulid/" rel="alternate" type="text/html"/>
+    <id>https://daily-devops.net/posts/found-on-nuget-byteaether-ulid/</id>
+    <published>2027-01-02T15:00:00+01:00</published>
+    <updated>2027-01-02T15:06:25+01:00</updated>
+    <summary>Does a ULID earn a place next to Guid.CreateVersion7? ByteAether.Ulid tested: same-millisecond order, overflow, SQL Server sorting, explicit timestamps.</summary>
+    <author>
+      <name>Martin Stühmer</name><email>martin@daily-devops.net</email>
+      <uri>https://daily-devops.net/authors/martin/</uri>
+    </author>
+    <category term="dotnet" label=".NET"/>
+    <category term="nuget" label="NuGet"/>
+    <category term="hidden-gems" label="Hidden Gems"/>
+    <category term="opensource" label="Open Source"/>
+    <category term="performance" label="Performance"/>
+    <category term="database" label="Database Engineering"/>
+    <content type="html"><![CDATA[<p>Since .NET 9, <code>Guid.CreateVersion7()</code> gives you a time-ordered identifier from the base class library. No package, no discussion. So I ran a small experiment: 200,000 version 7 GUIDs, all created through the <code>Guid.CreateVersion7(DateTimeOffset)</code> overload with the same explicit timestamp, and a count of how often an ID sorted before its predecessor.</p>
+<div class="highlight"><pre tabindex="0" class="chroma"><code class="language-csharp" data-lang="csharp"><span class="line"><span class="cl"><span class="kt">var</span> <span class="n">ts</span> <span class="p">=</span> <span class="n">DateTimeOffset</span><span class="p">.</span><span class="n">UtcNow</span><span class="p">;</span>
+</span></span><span class="line"><span class="cl"><span class="kt">var</span> <span class="n">ids</span> <span class="p">=</span> <span class="n">Enumerable</span><span class="p">.</span><span class="n">Range</span><span class="p">(</span><span class="m">0</span><span class="p">,</span> <span class="m">200_000</span><span class="p">).</span><span class="n">Select</span><span class="p">(</span><span class="n">_</span> <span class="p">=&gt;</span> <span class="n">Guid</span><span class="p">.</span><span class="n">CreateVersion7</span><span class="p">(</span><span class="n">ts</span><span class="p">)).</span><span class="n">ToList</span><span class="p">();</span>
+</span></span><span class="line"><span class="cl"><span class="c1">// descents in creation order: about 100,000 (100,017 / 100,148 / 99,993 in three runs)</span>
+</span></span></code></pre></div><p>About half. That compares only IDs with an identical timestamp, so it shows one thing: version 7 GUIDs carry no counter inside a millisecond. It is not a bug, and it says nothing about ordering across milliseconds. <a href="https://learn.microsoft.com/en-us/dotnet/api/system.guid.createversion7?view=net-10.0" target="_blank" rel="noopener external noreferrer">Microsoft Learn</a> says the method &ldquo;seeds the rand_a and rand_b sub-fields with random data&rdquo; and promises nothing about order inside one millisecond. <a href="https://www.rfc-editor.org/rfc/rfc9562" target="_blank" rel="noopener external noreferrer">RFC 9562</a> makes such counters optional, as the package maintainer points out in the <a href="https://github.com/ByteAether/Ulid/blob/main/docs/design-notes.md" target="_blank" rel="noopener external noreferrer">design notes</a>.</p>
+<p>That is the gap where <a href="https://github.com/ByteAether/Ulid" target="_blank" rel="noopener external noreferrer">ByteAether.Ulid</a> positions itself. I starred it. Disclosure: I have no sponsorship or affiliation with the maintainer, and our own source generator <a href="https://daily-devops.net/posts/strongly-typed-ids-1-primitive-obsession/">NetEvolve.Ids</a> supports it as a backing type. Everything below ran in a sample against version 1.4.3 on .NET 10.</p>
+
+
+
+
+<h2 id="what-it-is-and-the-first-example"><a href="https://daily-devops.net/posts/found-on-nuget-byteaether-ulid/#what-it-is-and-the-first-example" title="What it is and the first example">What it is and the first example</a></h2>
+<p>A ULID is 128 bits: a 48-bit millisecond timestamp followed by 80 random bits, written as 26 <a href="https://www.crockford.com/base32.html" target="_blank" rel="noopener external noreferrer">Crockford Base32</a> characters. The <a href="https://www.nuget.org/packages/ByteAether.Ulid/" target="_blank" rel="noopener external noreferrer">ByteAether.Ulid</a> package by Joonatan Uusväli implements it as a <code>readonly struct</code> without dependencies on modern targets.</p>
+<div class="highlight"><pre tabindex="0" class="chroma"><code class="language-csharp" data-lang="csharp"><span class="line"><span class="cl"><span class="k">using</span> <span class="nn">ByteAether.Ulid</span><span class="p">;</span>
+</span></span><span class="line"><span class="cl">
+</span></span><span class="line"><span class="cl"><span class="kt">var</span> <span class="n">id</span> <span class="p">=</span> <span class="n">Ulid</span><span class="p">.</span><span class="n">New</span><span class="p">();</span>
+</span></span><span class="line"><span class="cl"><span class="n">Console</span><span class="p">.</span><span class="n">WriteLine</span><span class="p">(</span><span class="s">$&#34;{id} ({id.ToString().Length} chars)&#34;</span><span class="p">);</span>   <span class="c1">// 01MAA0ENG91A6VP3QH197WTNKZ (26 chars)</span>
+</span></span><span class="line"><span class="cl"><span class="n">Console</span><span class="p">.</span><span class="n">WriteLine</span><span class="p">(</span><span class="n">id</span><span class="p">.</span><span class="n">Time</span><span class="p">.</span><span class="n">ToString</span><span class="p">(</span><span class="s">&#34;O&#34;</span><span class="p">));</span>                    <span class="c1">// 2026-12-20T15:17:18.4730000+00:00</span>
+</span></span><span class="line"><span class="cl">
+</span></span><span class="line"><span class="cl"><span class="kt">var</span> <span class="n">ts</span> <span class="p">=</span> <span class="n">DateTimeOffset</span><span class="p">.</span><span class="n">UtcNow</span><span class="p">;</span>
+</span></span><span class="line"><span class="cl"><span class="k">for</span> <span class="p">(</span><span class="kt">var</span> <span class="n">i</span> <span class="p">=</span> <span class="m">0</span><span class="p">;</span> <span class="n">i</span> <span class="p">&lt;</span> <span class="m">5</span><span class="p">;</span> <span class="n">i</span><span class="p">++)</span> <span class="n">Console</span><span class="p">.</span><span class="n">WriteLine</span><span class="p">(</span><span class="n">Ulid</span><span class="p">.</span><span class="n">New</span><span class="p">(</span><span class="n">ts</span><span class="p">));</span>
+</span></span><span class="line"><span class="cl"><span class="c1">// 01MAA0ENH9CPK3SA75ZRV7QVWC</span>
+</span></span><span class="line"><span class="cl"><span class="c1">// 01MAA0ENH9CPK3SA75ZRV7QVWD</span>
+</span></span><span class="line"><span class="cl"><span class="c1">// 01MAA0ENH9CPK3SA75ZRV7QVWE</span>
+</span></span><span class="line"><span class="cl"><span class="c1">// ...</span>
+</span></span></code></pre></div><p>Same timestamp, strictly increasing: the default is <code>MonotonicIncrement</code>, which adds 1 to the previous 80-bit random part. In my 200,000 ID run with a fixed timestamp, <code>Ulid</code> produced zero descents. The string is 26 characters against 36 for a GUID and sorts correctly as plain ordinal text.</p>
+
+
+
+
+<h2 id="three-things-the-readme-headline-does-not-tell-you"><a href="https://daily-devops.net/posts/found-on-nuget-byteaether-ulid/#three-things-the-readme-headline-does-not-tell-you" title="Three things the README headline does not tell you">Three things the README headline does not tell you</a></h2>
+
+
+
+
+<h3 id="overflow-advances-the-clock-instead-of-throwing"><a href="https://daily-devops.net/posts/found-on-nuget-byteaether-ulid/#overflow-advances-the-clock-instead-of-throwing" title="Overflow advances the clock instead of throwing">Overflow advances the clock instead of throwing</a></h3>
+<p>The ULID specification requires an error when the random part overflows within one millisecond. ByteAether.Ulid deliberately deviates: it advances the timestamp by one millisecond and continues. Only incrementing the absolute maximum value throws. I forced both cases with a custom <code>IRandomProvider</code> that fills every byte with <code>0xFF</code>:</p>
+<div class="highlight"><pre tabindex="0" class="chroma"><code class="language-csharp" data-lang="csharp"><span class="line"><span class="cl"><span class="kt">var</span> <span class="n">ts</span> <span class="p">=</span> <span class="n">DateTimeOffset</span><span class="p">.</span><span class="n">FromUnixTimeMilliseconds</span><span class="p">(</span><span class="m">1_800_000_000_000</span><span class="p">);</span>
+</span></span><span class="line"><span class="cl"><span class="kt">var</span> <span class="n">opts</span> <span class="p">=</span> <span class="k">new</span> <span class="n">Ulid</span><span class="p">.</span><span class="n">GenerationOptions</span> <span class="p">{</span> <span class="n">InitialRandomSource</span> <span class="p">=</span> <span class="k">new</span> <span class="n">Ff</span><span class="p">()</span> <span class="p">};</span>
+</span></span><span class="line"><span class="cl"><span class="kt">var</span> <span class="n">a</span> <span class="p">=</span> <span class="n">Ulid</span><span class="p">.</span><span class="n">New</span><span class="p">(</span><span class="n">ts</span><span class="p">,</span> <span class="n">opts</span><span class="p">);</span> <span class="c1">// 01MCC5RM00ZZZZZZZZZZZZZZZZ  2027-01-15T08:00:00.000</span>
+</span></span><span class="line"><span class="cl"><span class="kt">var</span> <span class="n">b</span> <span class="p">=</span> <span class="n">Ulid</span><span class="p">.</span><span class="n">New</span><span class="p">(</span><span class="n">ts</span><span class="p">,</span> <span class="n">opts</span><span class="p">);</span> <span class="c1">// 01MCC5RM010000000000000000  2027-01-15T08:00:00.001  (b &gt; a)</span>
+</span></span><span class="line"><span class="cl"><span class="c1">// Ulid.New(0xFFFF_FFFF_FFFFL, opts) twice: the second call throws OverflowException</span>
+</span></span><span class="line"><span class="cl">
+</span></span><span class="line"><span class="cl"><span class="k">class</span> <span class="nc">Ff</span> <span class="p">:</span> <span class="n">IRandomProvider</span> <span class="p">{</span> <span class="kd">public</span> <span class="k">void</span> <span class="n">GetBytes</span><span class="p">(</span><span class="n">Span</span><span class="p">&lt;</span><span class="kt">byte</span><span class="p">&gt;</span> <span class="n">s</span><span class="p">)</span> <span class="p">=&gt;</span> <span class="n">s</span><span class="p">.</span><span class="n">Fill</span><span class="p">(</span><span class="m">0xFF</span><span class="p">);</span> <span class="p">}</span>
+</span></span></code></pre></div><p>A documented answer beats an exception in a hot path. The random increments (<code>MonotonicRandom1Byte</code> to <code>MonotonicRandom4Byte</code>) address a different problem: with +1, anyone who sees one ID can guess its neighbor. They keep the order strict and make guessing harder, though the default increment source is pseudo-random, which the docs call harder to guess, not safe. If that matters, swap in <code>CryptographicallySecureRandomProvider</code>.</p>
+
+
+
+
+<h3 id="a-ulid-is-not-a-uuidv7-after-toguid"><a href="https://daily-devops.net/posts/found-on-nuget-byteaether-ulid/#a-ulid-is-not-a-uuidv7-after-toguid" title="A ULID is not a UUIDv7 after ToGuid()">A ULID is not a UUIDv7 after <code>ToGuid()</code></a></h3>
+<p><code>ToGuid()</code> and the implicit conversions exist, and they round-trip. But the result is not a version 7 UUID:</p>
+<div class="highlight"><pre tabindex="0" class="chroma"><code class="language-csharp" data-lang="csharp"><span class="line"><span class="cl"><span class="n">Ulid</span><span class="p">.</span><span class="n">New</span><span class="p">().</span><span class="n">ToGuid</span><span class="p">().</span><span class="n">Version</span>        <span class="c1">// random nibble, 7 only by chance (11 and 13 in two runs)</span>
+</span></span><span class="line"><span class="cl"><span class="n">Guid</span><span class="p">.</span><span class="n">CreateVersion7</span><span class="p">().</span><span class="n">Version</span>      <span class="c1">// 7</span>
+</span></span></code></pre></div><p>A ULID has no version nibble, so the converted GUID carries whatever bits land there. Validators that check UUID versions will usually fail it. For a <code>uniqueidentifier</code> column that rarely matters. For an API contract that promises UUIDs, it does.</p>
+
+
+
+
+<h3 id="explicit-timestamps-and-the-shared-default-state"><a href="https://daily-devops.net/posts/found-on-nuget-byteaether-ulid/#explicit-timestamps-and-the-shared-default-state" title="Explicit timestamps and the shared default state">Explicit timestamps and the shared default state</a></h3>
+<p><code>Ulid.New(DateTimeOffset)</code> accepts a timestamp, which is tempting for backfills and tests. The monotonic state lives in the <code>GenerationOptions</code> instance, and <code>Ulid.New()</code> without arguments uses the global default. The <a href="https://github.com/ByteAether/Ulid/blob/main/docs/generation-options.md" target="_blank" rel="noopener external noreferrer">generation options doc</a> states the rule: if a requested timestamp is not later than the previous one, the generator increments the previous ULID, which also preserves order when the clock moves backwards. That is intended; the consequence is worth seeing:</p>
+<div class="highlight"><pre tabindex="0" class="chroma"><code class="language-csharp" data-lang="csharp"><span class="line"><span class="cl"><span class="kt">var</span> <span class="n">now</span>    <span class="p">=</span> <span class="n">Ulid</span><span class="p">.</span><span class="n">New</span><span class="p">();</span>                                     <span class="c1">// 2026-12-20T15:17:02.673</span>
+</span></span><span class="line"><span class="cl"><span class="kt">var</span> <span class="n">past</span>   <span class="p">=</span> <span class="n">Ulid</span><span class="p">.</span><span class="n">New</span><span class="p">(</span><span class="n">DateTimeOffset</span><span class="p">.</span><span class="n">UtcNow</span><span class="p">.</span><span class="n">AddDays</span><span class="p">(-</span><span class="m">1</span><span class="p">));</span>    <span class="c1">// 2026-12-20T15:17:02.673  (asked for yesterday)</span>
+</span></span><span class="line"><span class="cl"><span class="kt">var</span> <span class="n">future</span> <span class="p">=</span> <span class="n">Ulid</span><span class="p">.</span><span class="n">New</span><span class="p">(</span><span class="n">DateTimeOffset</span><span class="p">.</span><span class="n">UtcNow</span><span class="p">.</span><span class="n">AddYears</span><span class="p">(</span><span class="m">1</span><span class="p">));</span>    <span class="c1">// 2027-12-20T15:17:02.675</span>
+</span></span><span class="line"><span class="cl"><span class="kt">var</span> <span class="n">after</span>  <span class="p">=</span> <span class="n">Ulid</span><span class="p">.</span><span class="n">New</span><span class="p">();</span>                                     <span class="c1">// 2027-12-20T15:17:02.675  (asked for now)</span>
+</span></span></code></pre></div><p>Yesterday was ignored, and one future timestamp pulled every following <code>Ulid.New()</code> a year ahead, because the sequence must never go backwards. The docs do not spell out that second effect, but it follows from the rule. With <code>Monotonicity = NonMonotonic</code> the historical timestamp was honored. My takeaway: keep explicit timestamps away from the default options. For backfills, use a dedicated <code>NonMonotonic</code> instance, which keeps no state.</p>
+
+
+
+
+<h2 id="under-the-hood"><a href="https://daily-devops.net/posts/found-on-nuget-byteaether-ulid/#under-the-hood" title="Under the hood">Under the hood</a></h2>
+<p><code>Ulid</code> stores 16 bytes in big-endian order, and generation happens in <code>FillMonotonic</code>: take a lock, compare the new timestamp with the stored one, then either draw fresh random bytes or increment the stored 128-bit value as two <code>ulong</code> halves. The lock is a custom test-and-test-and-set spin lock, so a contended caller spins on a plain read until the lock looks free. One <code>GenerationOptions</code> instance means one lock and one sequence.</p>
+<p>The <code>Guid</code> conversion is a byte shuffle (reverse the first 4 bytes, swap the next two pairs), done with <code>Vector128.Shuffle</code> on .NET 10 and an SSSE3 intrinsic on older .NET versions that have it. The library leans on <code>Unsafe</code> and <code>MemoryMarshal</code>, so the speed comes with code that is hard to review. The formatting and parsing interfaces are guarded by target (<code>ISpanFormattable</code> from .NET 6, <code>ISpanParsable&lt;Ulid&gt;</code> from .NET 7, <code>IUtf8SpanFormattable</code> from .NET 8). Per the README, a <code>TypeConverter</code> also lets ASP.NET Core bind routes without the companion package (I did not test that).</p>
+<p>The benchmark numbers are the maintainer&rsquo;s, from the README (BenchmarkDotNet 0.15.8, Windows 10, Ryzen 7 3700X, .NET 10.0.14), and I did not rerun them. The headline 39 ns for monotonic generation is the default <code>MonotonicIncrement</code>, which I read as mostly the +1 path inside one millisecond. The comparable figure for fresh randomness is the non-monotonic default at 86.6 ns, next to 80.2 ns for <code>Guid.CreateVersion7()</code>. The README itself concedes that <code>Guid</code> is faster at <code>ToString</code>, <code>GetHashCode</code> and non-monotonic generation. The wins are conversions (0.65 ns for <code>ToGuid</code>) and, against NetUlid, zero allocations on creation.</p>
+
+
+
+
+<h2 id="sorting-in-a-database-where-the-byte-order-bites"><a href="https://daily-devops.net/posts/found-on-nuget-byteaether-ulid/#sorting-in-a-database-where-the-byte-order-bites" title="Sorting in a database: where the byte order bites">Sorting in a database: where the byte order bites</a></h2>
+<p>I created 50 IDs one second apart and checked whether the order survives each representation. The SQL Server rows rest on <code>System.Data.SqlTypes.SqlGuid</code> comparison semantics, not on a live SQL Server:</p>
+<table class="striped">
+	<thead>
+			<tr>
+					<th>Representation</th>
+					<th>Chronological?</th>
+			</tr>
+	</thead>
+	<tbody>
+			<tr>
+					<td><code>Ulid</code> comparison, ordinal text, 16 big-endian bytes</td>
+					<td>Yes</td>
+			</tr>
+			<tr>
+					<td><code>Guid.CompareTo</code> on .NET 10 (after <code>ToGuid()</code>)</td>
+					<td>Yes</td>
+			</tr>
+			<tr>
+					<td><code>SqlGuid</code> (SQL Server <code>uniqueidentifier</code> order) after <code>ToGuid()</code></td>
+					<td>No (26 descents in 49 steps)</td>
+			</tr>
+			<tr>
+					<td><code>SqlGuid</code> after <code>UlidToSqlServerGuidConverter</code></td>
+					<td>Yes</td>
+			</tr>
+			<tr>
+					<td><code>SqlGuid</code> of 50 <code>Guid.CreateVersion7()</code> values, one second apart</td>
+					<td>No (26 descents)</td>
+			</tr>
+	</tbody>
+</table>
+<p><a href="https://learn.microsoft.com/en-us/dotnet/api/system.data.sqltypes.sqlguid.compareto?view=net-10.0" target="_blank" rel="noopener external noreferrer"><code>SqlGuid</code> compares</a> the last 6 bytes as the most significant ones, so a time-ordered GUID of any version ends up scrambled. That includes version 7, the less obvious half of the result. The package has a public answer: the <a href="https://github.com/ByteAether/Ulid/blob/main/docs/storage-formats.md" target="_blank" rel="noopener external noreferrer">storage formats doc</a> describes a <code>SqlServerGuid</code> format that moves the 6-byte timestamp into bytes 10 to 15. In <code>ByteAether.Ulid.EntityFrameworkCore</code> you get it through <code>RegisterUlid(UlidStorageFormat.SqlServerGuid)</code> or per property with the public <code>UlidToSqlServerGuidConverter</code>, which is what my sample called. The Dapper and LinqToDB packages offer the same formats.</p>
+<p>Across seconds it sorted correctly. Within one millisecond it does not, as the docs warn: 100,000 IDs from one fixed millisecond (default <code>MonotonicIncrement</code>) gave zero descents as <code>Ulid</code> but 2 as <code>SqlGuid</code> after the converter (the lowest random bytes wrap), and 1,000 IDs with <code>MonotonicRandom2Byte</code> gave about half. For keyset pagination on a busy table, the docs recommend <code>Binary</code> or <code>String</code> (with a binary collation).</p>
+<p>Per the package docs (I did not run these engines), PostgreSQL&rsquo;s driver corrects the mixed-endian <code>Guid</code> layout for a native <code>uuid</code>, while SQLite and most other engines store it as is: equality works, ordering does not.</p>
+
+
+
+
+<h2 id="health-check"><a href="https://daily-devops.net/posts/found-on-nuget-byteaether-ulid/#health-check" title="Health check">Health check</a></h2>
+<p>Values read on 2026-12-20 from nuget.org, <code>gh</code> and the repository.</p>
+<table class="striped">
+	<thead>
+			<tr>
+					<th>Item</th>
+					<th>Value</th>
+			</tr>
+	</thead>
+	<tbody>
+			<tr>
+					<td>Latest version</td>
+					<td>1.4.3, published 2026-12-09</td>
+			</tr>
+			<tr>
+					<td>First release</td>
+					<td>0.1.0-alpha on 2024-08-30, first stable 1.0.0 on 2025-01-21</td>
+			</tr>
+			<tr>
+					<td>Cadence</td>
+					<td>17 stable releases, 8 of them in 2026</td>
+			</tr>
+			<tr>
+					<td>License</td>
+					<td>MIT</td>
+			</tr>
+			<tr>
+					<td>Target frameworks</td>
+					<td>net10.0, net8.0, net7.0, net6.0, net5.0, netstandard2.1, netstandard2.0</td>
+			</tr>
+			<tr>
+					<td>Dependencies</td>
+					<td>none on net5.0 and later; <code>System.Runtime.CompilerServices.Unsafe</code> on .NET Standard, plus <code>Microsoft.Bcl.Memory</code> on netstandard2.0</td>
+			</tr>
+			<tr>
+					<td>Total downloads</td>
+					<td>335,077 on nuget.org</td>
+			</tr>
+			<tr>
+					<td>Maintainers</td>
+					<td>single maintainer (Seramis, 110 commits), plus Dependabot (46) and two one-commit contributors</td>
+			</tr>
+			<tr>
+					<td>Open issues / PRs</td>
+					<td>0 / 0 (6 issues in total), 103 GitHub stars</td>
+			</tr>
+			<tr>
+					<td>AOT and trimming</td>
+					<td><code>IsAotCompatible</code> set for net8.0 and later; a CI workflow publishes and runs a Native AOT console on Ubuntu and Windows</td>
+			</tr>
+	</tbody>
+</table>
+<p>I could not run Native AOT (no C++ linker here). Trim analysis with <code>PublishTrimmed</code> warned only about my own reflection-based <code>JsonSerializer.Serialize</code> call.</p>
+
+
+
+
+<h2 id="limits-and-when-not-to-use-it"><a href="https://daily-devops.net/posts/found-on-nuget-byteaether-ulid/#limits-and-when-not-to-use-it" title="Limits and when not to use it">Limits and when not to use it</a></h2>
+<p>The first limit is organizational: the cadence is excellent, but the bus factor is one, and for an ID type that ends up in every table that is a real risk, softened only by small MIT-licensed code. The second is technical: reusing one <code>GenerationOptions</code> is correct, yet it is also a hidden shared mutable thing, and monotonic ordering holds per process only, so two servers generating in the same millisecond are ordered by their random parts, not by arrival.</p>
+<p>Two limits concern contracts. SQL Server needs the right storage format, because <code>ToGuid()</code> alone gives the wrong order, and without the EF Core, Dapper or LinqToDB packages you reimplement the documented byte moves yourself. And a ULID is not a UUID, so if an external contract says UUID, or a tool validates versions, use <code>Guid.CreateVersion7()</code>.</p>
+<p><code>Guid.CreateVersion7()</code> remains the sensible default for a time-ordered key that is a real UUID. Other ULID libraries exist (the README benchmarks Cysharp&rsquo;s <code>Ulid</code>, <code>NUlid</code> and <code>NetUlid</code>). Among those with monotonic generation, the maintainer says only this one keeps the sequence strictly increasing across threads out of the box. I tested neither the others nor multi-threaded generation.</p>
+<p>On SQL Server with EF Core, the <a href="https://learn.microsoft.com/en-us/ef/core/modeling/generated-properties" target="_blank" rel="noopener external noreferrer">docs</a> say the provider generates &ldquo;optimal sequential GUID values&rdquo; client-side when a GUID property is a primary key, so the page-split argument alone does not justify a package.</p>
+
+
+
+
+<h2 id="verdict"><a href="https://daily-devops.net/posts/found-on-nuget-byteaether-ulid/#verdict" title="Verdict">Verdict</a></h2>
+<p><strong>Assess.</strong> Spend an afternoon on it if you need IDs strictly ordered inside one millisecond, a shorter string (26 characters, ordinal sort), or a decodable timestamp with <code>Ulid.MinAt</code>/<code>MaxAt</code> range bounds. It is not a Trial because I have not run it under load, with threads or against a live database, and not a Hold because the documentation is honest about its deviations. I would not make it the default over <code>Guid.CreateVersion7()</code> for new systems: the BCL type is a real UUID without an extra dependency, and strict same-millisecond order rarely matters unless you paginate by ID. If you adopt it, do three things on day one: keep one <code>GenerationOptions</code> instance, keep explicit timestamps away from it, and test your storage format&rsquo;s ordering against your actual database before you trust <code>ORDER BY</code>.</p>
+]]></content>
+  </entry>
   <entry>
     <title>Found on NuGet: StrongIdAnalyzer Guards Guids Without Wrappers</title>
     <link href="https://daily-devops.net/posts/found-on-nuget-strongidanalyzer/" rel="alternate" type="text/html"/>
@@ -11352,258 +11554,6 @@ Than what, exactly? Than not getting breached? Than keeping your certification? 
 <p>But here&rsquo;s what I&rsquo;ve learned from 15 years of watching deployments go wrong: <strong>the shortcuts always cost more than the delay</strong>. The security scan you skipped catches the vulnerability that gets exploited. The approval you bypassed would have noticed the breaking change. The rollback you didn&rsquo;t plan for becomes a 3 AM incident.</p>
 <p>Security gates aren&rsquo;t bureaucracy. They&rsquo;re the engineering discipline that separates professionals from gamblers.</p>
 <p>Implement them. Enforce them. Stop deploying garbage to production.</p>
-]]></content>
-  </entry>
-  <entry>
-    <title>Privacy Health Checks Beyond DB Connectivity</title>
-    <link href="https://daily-devops.net/posts/privacy-health-checks-data-access-patterns/" rel="alternate" type="text/html"/>
-    <id>https://daily-devops.net/posts/privacy-health-checks-data-access-patterns/</id>
-    <published>2026-03-24T17:00:00+01:00</published>
-    <updated>2026-12-29T21:05:35+01:00</updated>
-    <summary>Database connectivity is green, yet 15% of users have expired consents. Add IHealthCheck probes for consent, retention, and access anomalies.</summary>
-    <author>
-      <name>Martin Stühmer</name><email>martin@daily-devops.net</email>
-      <uri>https://daily-devops.net/authors/martin/</uri>
-    </author>
-    <category term="iso-standards" label="ISO Standards"/>
-    <category term="privacy" label="Privacy"/>
-    <category term="monitoring" label="Monitoring &amp; Metrics"/>
-    <category term="dotnet" label=".NET"/>
-    <category term="observability" label="Observability"/>
-    <content type="html"><![CDATA[<p>Privacy compliance isn&rsquo;t something you achieve once and forget. It&rsquo;s a continuous operational discipline—monitoring personal data lifecycle, detecting consent expiration, validating retention policy execution, and identifying anomalous access patterns before they become regulatory violations.</p>
-<p>I&rsquo;ve seen teams with meticulously documented privacy policies fail audits because nobody could demonstrate that those policies actually executed. The retention schedule said &ldquo;delete after 24 months.&rdquo; The database had records from 2019. The deletion job? It had been failing silently for eight months. The logs existed, buried somewhere in a storage account nobody monitored.</p>
-<p>ISO/IEC 27701 makes this explicit. The standard doesn&rsquo;t just demand policies on paper—it requires operational verification that those policies actually execute as intended. In the 2019 edition, Control 7.4.6 addresses temporary files, 7.4.7 covers data retention, and 7.2.4 handles consent. None of them prescribes continuous monitoring, but it is the most direct way to prove that they work. The control numbers in this article refer to the 2019 edition. ISO published a revised edition, ISO/IEC 27701:2025, in October 2025 with a new numbering, so check the numbers against the edition you are audited against.</p>
-<p>For .NET teams, this translates into a specific engineering challenge. You already have health checks for infrastructure—database connectivity, API responsiveness, cache status. The same pattern applies to privacy compliance. Same <code>IHealthCheck</code> interface, different questions.</p>
-
-
-
-
-<h2 id="the-privacy-monitoring-gap"><a href="https://daily-devops.net/posts/privacy-health-checks-data-access-patterns/#the-privacy-monitoring-gap" title="The Privacy Monitoring Gap">The Privacy Monitoring Gap</a></h2>
-<p>Privacy health requires monitoring dimensions that infrastructure checks never touch:</p>
-<ul>
-<li><strong>Consent lifecycle</strong>: What percentage of active users have expired consents? When does the next bulk expiration hit?</li>
-<li><strong>Data retention</strong>: Did the nightly deletion job actually run? How much data exceeds retention periods right now?</li>
-<li><strong>Access patterns</strong>: Is someone bulk-exporting customer records? Are query volumes spiking unexpectedly?</li>
-<li><strong>Temporary storage</strong>: How many unprocessed export files are accumulating? For how long?</li>
-</ul>
-<p>Without active monitoring, retention policies remain aspirational documents. Consent expirations go unnoticed until user complaints escalate. Access anomalies blend into routine operational noise—until the audit.</p>
-
-
-
-
-<h2 id="the-typical-monitoring-blind-spot"><a href="https://daily-devops.net/posts/privacy-health-checks-data-access-patterns/#the-typical-monitoring-blind-spot" title="The Typical Monitoring Blind Spot">The Typical Monitoring Blind Spot</a></h2>
-<p>Most .NET applications monitor infrastructure health religiously but ignore privacy compliance entirely:</p>
-<div class="highlight"><pre tabindex="0" class="chroma"><code class="language-csharp" data-lang="csharp"><span class="line"><span class="cl"><span class="c1">// What your health checks probably look like today</span>
-</span></span><span class="line"><span class="cl"><span class="n">builder</span><span class="p">.</span><span class="n">Services</span><span class="p">.</span><span class="n">AddHealthChecks</span><span class="p">()</span>
-</span></span><span class="line"><span class="cl">    <span class="p">.</span><span class="n">AddDbContextCheck</span><span class="p">&lt;</span><span class="n">ApplicationDbContext</span><span class="p">&gt;()</span>      <span class="c1">// ✓ Database up?</span>
-</span></span><span class="line"><span class="cl">    <span class="p">.</span><span class="n">AddUrlGroup</span><span class="p">(</span><span class="k">new</span> <span class="n">Uri</span><span class="p">(</span><span class="s">&#34;https://api.stripe.com&#34;</span><span class="p">))</span> <span class="c1">// ✓ Payment API reachable?</span>
-</span></span><span class="line"><span class="cl">    <span class="p">.</span><span class="n">AddRedis</span><span class="p">(</span><span class="n">redisConnection</span><span class="p">);</span>                     <span class="c1">// ✓ Cache responding?</span>
-</span></span><span class="line"><span class="cl">
-</span></span><span class="line"><span class="cl"><span class="c1">// What&#39;s missing:</span>
-</span></span><span class="line"><span class="cl"><span class="c1">// - How many users have expired consents? (Nobody knows)</span>
-</span></span><span class="line"><span class="cl"><span class="c1">// - Did the retention policy actually run last night? (Hopefully)</span>
-</span></span><span class="line"><span class="cl"><span class="c1">// - Is someone bulk-exporting customer data right now? (Shrug)</span>
-</span></span></code></pre></div><p>When a data protection authority audits this system, they find retention policies documented but no evidence of continuous monitoring. They see consent records but no expiration tracking. The gap isn&rsquo;t missing privacy controls—it&rsquo;s missing visibility into whether those controls actually function.</p>
-
-
-
-
-<h2 id="privacy-health-checks-the-core-pattern"><a href="https://daily-devops.net/posts/privacy-health-checks-data-access-patterns/#privacy-health-checks-the-core-pattern" title="Privacy Health Checks: The Core Pattern">Privacy Health Checks: The Core Pattern</a></h2>
-<p>A privacy health check follows the same <code>IHealthCheck</code> interface you already know—but queries privacy-relevant data instead of infrastructure status:</p>
-<div class="highlight"><pre tabindex="0" class="chroma"><code class="language-csharp" data-lang="csharp"><span class="line"><span class="cl"><span class="kd">public</span> <span class="k">class</span> <span class="nc">ConsentExpirationHealthCheck</span> <span class="p">:</span> <span class="n">IHealthCheck</span>
-</span></span><span class="line"><span class="cl"><span class="p">{</span>
-</span></span><span class="line"><span class="cl">    <span class="kd">private</span> <span class="k">readonly</span> <span class="n">ApplicationDbContext</span> <span class="n">_context</span><span class="p">;</span>
-</span></span><span class="line"><span class="cl">    <span class="kd">private</span> <span class="kd">const</span> <span class="kt">double</span> <span class="n">WarningThreshold</span> <span class="p">=</span> <span class="m">0.15</span><span class="p">;</span> <span class="c1">// 15% expired = warning</span>
-</span></span><span class="line"><span class="cl">    <span class="kd">private</span> <span class="kd">const</span> <span class="kt">double</span> <span class="n">CriticalThreshold</span> <span class="p">=</span> <span class="m">0.30</span><span class="p">;</span> <span class="c1">// 30% expired = critical</span>
-</span></span><span class="line"><span class="cl">
-</span></span><span class="line"><span class="cl">    <span class="kd">public</span> <span class="n">ConsentExpirationHealthCheck</span><span class="p">(</span><span class="n">ApplicationDbContext</span> <span class="n">context</span><span class="p">)</span>
-</span></span><span class="line"><span class="cl">        <span class="p">=&gt;</span> <span class="n">_context</span> <span class="p">=</span> <span class="n">context</span><span class="p">;</span>
-</span></span><span class="line"><span class="cl">
-</span></span><span class="line"><span class="cl">    <span class="kd">public</span> <span class="kd">async</span> <span class="n">Task</span><span class="p">&lt;</span><span class="n">HealthCheckResult</span><span class="p">&gt;</span> <span class="n">CheckHealthAsync</span><span class="p">(</span>
-</span></span><span class="line"><span class="cl">        <span class="n">HealthCheckContext</span> <span class="n">context</span><span class="p">,</span>
-</span></span><span class="line"><span class="cl">        <span class="n">CancellationToken</span> <span class="n">cancellationToken</span> <span class="p">=</span> <span class="k">default</span><span class="p">)</span>
-</span></span><span class="line"><span class="cl">    <span class="p">{</span>
-</span></span><span class="line"><span class="cl">        <span class="kt">var</span> <span class="n">now</span> <span class="p">=</span> <span class="n">DateTime</span><span class="p">.</span><span class="n">UtcNow</span><span class="p">;</span>
-</span></span><span class="line"><span class="cl">
-</span></span><span class="line"><span class="cl">        <span class="kt">var</span> <span class="n">totalUsers</span> <span class="p">=</span> <span class="k">await</span> <span class="n">_context</span><span class="p">.</span><span class="n">Users</span>
-</span></span><span class="line"><span class="cl">            <span class="p">.</span><span class="n">CountAsync</span><span class="p">(</span><span class="n">u</span> <span class="p">=&gt;</span> <span class="n">u</span><span class="p">.</span><span class="n">IsActive</span><span class="p">,</span> <span class="n">cancellationToken</span><span class="p">);</span>
-</span></span><span class="line"><span class="cl">
-</span></span><span class="line"><span class="cl">        <span class="kt">var</span> <span class="n">expiredConsents</span> <span class="p">=</span> <span class="k">await</span> <span class="n">_context</span><span class="p">.</span><span class="n">UserConsents</span>
-</span></span><span class="line"><span class="cl">            <span class="p">.</span><span class="n">Where</span><span class="p">(</span><span class="n">c</span> <span class="p">=&gt;</span> <span class="n">c</span><span class="p">.</span><span class="n">ExpirationDate</span> <span class="p">&lt;</span> <span class="n">now</span> <span class="p">&amp;&amp;</span> <span class="n">c</span><span class="p">.</span><span class="n">User</span><span class="p">.</span><span class="n">IsActive</span><span class="p">)</span>
-</span></span><span class="line"><span class="cl">            <span class="p">.</span><span class="n">Select</span><span class="p">(</span><span class="n">c</span> <span class="p">=&gt;</span> <span class="n">c</span><span class="p">.</span><span class="n">UserId</span><span class="p">)</span>
-</span></span><span class="line"><span class="cl">            <span class="p">.</span><span class="n">Distinct</span><span class="p">()</span>
-</span></span><span class="line"><span class="cl">            <span class="p">.</span><span class="n">CountAsync</span><span class="p">(</span><span class="n">cancellationToken</span><span class="p">);</span>
-</span></span><span class="line"><span class="cl">
-</span></span><span class="line"><span class="cl">        <span class="kt">var</span> <span class="n">expiredRatio</span> <span class="p">=</span> <span class="n">totalUsers</span> <span class="p">&gt;</span> <span class="m">0</span> <span class="p">?</span> <span class="p">(</span><span class="kt">double</span><span class="p">)</span><span class="n">expiredConsents</span> <span class="p">/</span> <span class="n">totalUsers</span> <span class="p">:</span> <span class="m">0</span><span class="p">;</span>
-</span></span><span class="line"><span class="cl">
-</span></span><span class="line"><span class="cl">        <span class="k">return</span> <span class="n">expiredRatio</span> <span class="k">switch</span>
-</span></span><span class="line"><span class="cl">        <span class="p">{</span>
-</span></span><span class="line"><span class="cl">            <span class="p">&gt;=</span> <span class="n">CriticalThreshold</span> <span class="p">=&gt;</span> <span class="n">HealthCheckResult</span><span class="p">.</span><span class="n">Unhealthy</span><span class="p">(</span>
-</span></span><span class="line"><span class="cl">                <span class="s">$&#34;{expiredRatio:P0} of users have expired consents&#34;</span><span class="p">),</span>
-</span></span><span class="line"><span class="cl">            <span class="p">&gt;=</span> <span class="n">WarningThreshold</span> <span class="p">=&gt;</span> <span class="n">HealthCheckResult</span><span class="p">.</span><span class="n">Degraded</span><span class="p">(</span>
-</span></span><span class="line"><span class="cl">                <span class="s">$&#34;{expiredRatio:P0} of users have expired consents&#34;</span><span class="p">),</span>
-</span></span><span class="line"><span class="cl">            <span class="n">_</span> <span class="p">=&gt;</span> <span class="n">HealthCheckResult</span><span class="p">.</span><span class="n">Healthy</span><span class="p">(</span>
-</span></span><span class="line"><span class="cl">                <span class="s">$&#34;Consent status normal: {expiredConsents} expired of {totalUsers}&#34;</span><span class="p">)</span>
-</span></span><span class="line"><span class="cl">        <span class="p">};</span>
-</span></span><span class="line"><span class="cl">    <span class="p">}</span>
-</span></span><span class="line"><span class="cl"><span class="p">}</span>
-</span></span></code></pre></div><p>That&rsquo;s it. Two queries, one ratio, three possible outcomes. The pattern applies to any privacy metric.</p>
-
-
-
-
-<h3 id="choosing-your-thresholds"><a href="https://daily-devops.net/posts/privacy-health-checks-data-access-patterns/#choosing-your-thresholds" title="Choosing Your Thresholds">Choosing Your Thresholds</a></h3>
-<p>The 15% and 30% thresholds in the example aren&rsquo;t magic numbers—they&rsquo;re starting points. Your thresholds depend on your business context and risk tolerance.</p>
-<p>For a B2B SaaS platform with annual contracts, 15% expired consents might indicate a renewal cycle issue rather than a compliance emergency. For a healthcare application processing patient data daily, even 5% could warrant immediate attention.</p>
-<p>Start conservative. It&rsquo;s easier to relax thresholds after you understand your baseline than to explain to an auditor why you ignored a 25% expiration rate for six months. The first week after deployment, you&rsquo;ll learn what &ldquo;normal&rdquo; looks like for your system—then calibrate accordingly.</p>
-<p>The retention policy check follows the same logic:</p>
-<div class="highlight"><pre tabindex="0" class="chroma"><code class="language-csharp" data-lang="csharp"><span class="line"><span class="cl"><span class="kd">public</span> <span class="k">class</span> <span class="nc">RetentionPolicyHealthCheck</span> <span class="p">:</span> <span class="n">IHealthCheck</span>
-</span></span><span class="line"><span class="cl"><span class="p">{</span>
-</span></span><span class="line"><span class="cl">    <span class="kd">private</span> <span class="k">readonly</span> <span class="n">ApplicationDbContext</span> <span class="n">_context</span><span class="p">;</span>
-</span></span><span class="line"><span class="cl">
-</span></span><span class="line"><span class="cl">    <span class="kd">public</span> <span class="kd">async</span> <span class="n">Task</span><span class="p">&lt;</span><span class="n">HealthCheckResult</span><span class="p">&gt;</span> <span class="n">CheckHealthAsync</span><span class="p">(</span>
-</span></span><span class="line"><span class="cl">        <span class="n">HealthCheckContext</span> <span class="n">context</span><span class="p">,</span> <span class="n">CancellationToken</span> <span class="n">cancellationToken</span> <span class="p">=</span> <span class="k">default</span><span class="p">)</span>
-</span></span><span class="line"><span class="cl">    <span class="p">{</span>
-</span></span><span class="line"><span class="cl">        <span class="kt">var</span> <span class="n">lastRun</span> <span class="p">=</span> <span class="k">await</span> <span class="n">_context</span><span class="p">.</span><span class="n">RetentionPolicyExecutions</span>
-</span></span><span class="line"><span class="cl">            <span class="p">.</span><span class="n">Where</span><span class="p">(</span><span class="n">e</span> <span class="p">=&gt;</span> <span class="n">e</span><span class="p">.</span><span class="n">Status</span> <span class="p">==</span> <span class="n">ExecutionStatus</span><span class="p">.</span><span class="n">Success</span><span class="p">)</span>
-</span></span><span class="line"><span class="cl">            <span class="p">.</span><span class="n">MaxAsync</span><span class="p">(</span><span class="n">e</span> <span class="p">=&gt;</span> <span class="p">(</span><span class="n">DateTime</span><span class="p">?)</span><span class="n">e</span><span class="p">.</span><span class="n">ExecutedAt</span><span class="p">,</span> <span class="n">cancellationToken</span><span class="p">);</span>
-</span></span><span class="line"><span class="cl">
-</span></span><span class="line"><span class="cl">        <span class="kt">var</span> <span class="n">hoursSinceLastRun</span> <span class="p">=</span> <span class="n">lastRun</span><span class="p">.</span><span class="n">HasValue</span>
-</span></span><span class="line"><span class="cl">            <span class="p">?</span> <span class="p">(</span><span class="n">DateTime</span><span class="p">.</span><span class="n">UtcNow</span> <span class="p">-</span> <span class="n">lastRun</span><span class="p">.</span><span class="n">Value</span><span class="p">).</span><span class="n">TotalHours</span>
-</span></span><span class="line"><span class="cl">            <span class="p">:</span> <span class="kt">double</span><span class="p">.</span><span class="n">MaxValue</span><span class="p">;</span>
-</span></span><span class="line"><span class="cl">
-</span></span><span class="line"><span class="cl">        <span class="k">return</span> <span class="n">hoursSinceLastRun</span> <span class="k">switch</span>
-</span></span><span class="line"><span class="cl">        <span class="p">{</span>
-</span></span><span class="line"><span class="cl">            <span class="p">&gt;</span> <span class="m">48</span> <span class="p">=&gt;</span> <span class="n">HealthCheckResult</span><span class="p">.</span><span class="n">Unhealthy</span><span class="p">(</span>
-</span></span><span class="line"><span class="cl">                <span class="s">$&#34;Retention policy hasn&#39;t run in {hoursSinceLastRun:F0} hours&#34;</span><span class="p">),</span>
-</span></span><span class="line"><span class="cl">            <span class="p">&gt;</span> <span class="m">24</span> <span class="p">=&gt;</span> <span class="n">HealthCheckResult</span><span class="p">.</span><span class="n">Degraded</span><span class="p">(</span>
-</span></span><span class="line"><span class="cl">                <span class="s">$&#34;Retention policy last ran {hoursSinceLastRun:F0} hours ago&#34;</span><span class="p">),</span>
-</span></span><span class="line"><span class="cl">            <span class="n">_</span> <span class="p">=&gt;</span> <span class="n">HealthCheckResult</span><span class="p">.</span><span class="n">Healthy</span><span class="p">(</span>
-</span></span><span class="line"><span class="cl">                <span class="s">$&#34;Retention policy ran {hoursSinceLastRun:F1} hours ago&#34;</span><span class="p">)</span>
-</span></span><span class="line"><span class="cl">        <span class="p">};</span>
-</span></span><span class="line"><span class="cl">    <span class="p">}</span>
-</span></span><span class="line"><span class="cl"><span class="p">}</span>
-</span></span></code></pre></div>
-
-
-
-<h2 id="registration-three-lines-of-code"><a href="https://daily-devops.net/posts/privacy-health-checks-data-access-patterns/#registration-three-lines-of-code" title="Registration: Three Lines of Code">Registration: Three Lines of Code</a></h2>
-<div class="highlight"><pre tabindex="0" class="chroma"><code class="language-csharp" data-lang="csharp"><span class="line"><span class="cl"><span class="n">builder</span><span class="p">.</span><span class="n">Services</span><span class="p">.</span><span class="n">AddHealthChecks</span><span class="p">()</span>
-</span></span><span class="line"><span class="cl">    <span class="p">.</span><span class="n">AddCheck</span><span class="p">&lt;</span><span class="n">ConsentExpirationHealthCheck</span><span class="p">&gt;(</span><span class="s">&#34;consent_expiration&#34;</span><span class="p">,</span>
-</span></span><span class="line"><span class="cl">        <span class="n">tags</span><span class="p">:</span> <span class="p">[</span><span class="s">&#34;privacy&#34;</span><span class="p">])</span>
-</span></span><span class="line"><span class="cl">    <span class="p">.</span><span class="n">AddCheck</span><span class="p">&lt;</span><span class="n">RetentionPolicyHealthCheck</span><span class="p">&gt;(</span><span class="s">&#34;retention_policy&#34;</span><span class="p">,</span>
-</span></span><span class="line"><span class="cl">        <span class="n">tags</span><span class="p">:</span> <span class="p">[</span><span class="s">&#34;privacy&#34;</span><span class="p">]);</span>
-</span></span><span class="line"><span class="cl">
-</span></span><span class="line"><span class="cl"><span class="c1">// Separate endpoint for privacy checks</span>
-</span></span><span class="line"><span class="cl"><span class="n">app</span><span class="p">.</span><span class="n">MapHealthChecks</span><span class="p">(</span><span class="s">&#34;/health/privacy&#34;</span><span class="p">,</span> <span class="k">new</span> <span class="n">HealthCheckOptions</span>
-</span></span><span class="line"><span class="cl"><span class="p">{</span>
-</span></span><span class="line"><span class="cl">    <span class="n">Predicate</span> <span class="p">=</span> <span class="n">check</span> <span class="p">=&gt;</span> <span class="n">check</span><span class="p">.</span><span class="n">Tags</span><span class="p">.</span><span class="n">Contains</span><span class="p">(</span><span class="s">&#34;privacy&#34;</span><span class="p">)</span>
-</span></span><span class="line"><span class="cl"><span class="p">});</span>
-</span></span></code></pre></div><p>Now <code>/health/privacy</code> tells you what <code>/health</code> never could: whether your privacy controls actually function.</p>
-
-
-
-
-<h2 id="exporting-to-application-insights"><a href="https://daily-devops.net/posts/privacy-health-checks-data-access-patterns/#exporting-to-application-insights" title="Exporting to Application Insights">Exporting to Application Insights</a></h2>
-<p>Health checks run on demand, so something has to trigger them regularly: an availability test on the endpoint or a registered <code>IHealthCheckPublisher</code>. To see trends, push metrics to Application Insights from within the check:</p>
-<div class="highlight"><pre tabindex="0" class="chroma"><code class="language-csharp" data-lang="csharp"><span class="line"><span class="cl"><span class="kd">public</span> <span class="k">class</span> <span class="nc">ConsentExpirationHealthCheck</span> <span class="p">:</span> <span class="n">IHealthCheck</span>
-</span></span><span class="line"><span class="cl"><span class="p">{</span>
-</span></span><span class="line"><span class="cl">    <span class="kd">private</span> <span class="k">readonly</span> <span class="n">ApplicationDbContext</span> <span class="n">_context</span><span class="p">;</span>
-</span></span><span class="line"><span class="cl">    <span class="kd">private</span> <span class="k">readonly</span> <span class="n">TelemetryClient</span> <span class="n">_telemetry</span><span class="p">;</span>
-</span></span><span class="line"><span class="cl">
-</span></span><span class="line"><span class="cl">    <span class="kd">public</span> <span class="kd">async</span> <span class="n">Task</span><span class="p">&lt;</span><span class="n">HealthCheckResult</span><span class="p">&gt;</span> <span class="n">CheckHealthAsync</span><span class="p">(</span>
-</span></span><span class="line"><span class="cl">        <span class="n">HealthCheckContext</span> <span class="n">context</span><span class="p">,</span> <span class="n">CancellationToken</span> <span class="n">cancellationToken</span> <span class="p">=</span> <span class="k">default</span><span class="p">)</span>
-</span></span><span class="line"><span class="cl">    <span class="p">{</span>
-</span></span><span class="line"><span class="cl">        <span class="c1">// ... same queries as before ...</span>
-</span></span><span class="line"><span class="cl">
-</span></span><span class="line"><span class="cl">        <span class="c1">// Push to Application Insights for trending</span>
-</span></span><span class="line"><span class="cl">        <span class="n">_telemetry</span><span class="p">.</span><span class="n">TrackMetric</span><span class="p">(</span><span class="s">&#34;Privacy.Consent.ExpiredPercentage&#34;</span><span class="p">,</span> <span class="n">expiredRatio</span> <span class="p">*</span> <span class="m">100</span><span class="p">);</span>
-</span></span><span class="line"><span class="cl">        <span class="n">_telemetry</span><span class="p">.</span><span class="n">TrackMetric</span><span class="p">(</span><span class="s">&#34;Privacy.Consent.ExpiredCount&#34;</span><span class="p">,</span> <span class="n">expiredConsents</span><span class="p">);</span>
-</span></span><span class="line"><span class="cl">
-</span></span><span class="line"><span class="cl">        <span class="c1">// ... return health status ...</span>
-</span></span><span class="line"><span class="cl">    <span class="p">}</span>
-</span></span><span class="line"><span class="cl"><span class="p">}</span>
-</span></span></code></pre></div><p>This enables dashboards and alerts that fire <em>before</em> thresholds breach:</p>
-<div class="highlight"><pre tabindex="0" class="chroma"><code class="language-txt" data-lang="txt"><span class="line"><span class="cl">customMetrics
-</span></span><span class="line"><span class="cl">| where name == &#34;Privacy.Consent.ExpiredPercentage&#34;
-</span></span><span class="line"><span class="cl">| summarize AvgExpired = avg(value) by bin(timestamp, 1h)
-</span></span><span class="line"><span class="cl">| render timechart
-</span></span></code></pre></div><p>The beauty of this approach: you&rsquo;re not learning anything new. Same <code>IHealthCheck</code> interface you&rsquo;ve used for years, same threshold-based results, same registration pattern. The only difference is what you&rsquo;re querying—privacy metrics instead of ping responses.</p>
-
-
-
-
-<h2 id="what-to-monitor"><a href="https://daily-devops.net/posts/privacy-health-checks-data-access-patterns/#what-to-monitor" title="What to Monitor">What to Monitor</a></h2>
-<p>The pattern extends to any privacy-relevant metric. Here&rsquo;s what matters for ISO/IEC 27701 compliance:</p>
-<table>
-	<thead>
-			<tr>
-					<th>Health Check</th>
-					<th>What It Catches</th>
-					<th>ISO 27701:2019 Control</th>
-			</tr>
-	</thead>
-	<tbody>
-			<tr>
-					<td>Consent expiration</td>
-					<td>Users processed without valid consent</td>
-					<td>7.2.4 (Consent)</td>
-			</tr>
-			<tr>
-					<td>Retention policy execution</td>
-					<td>Silent failures in data deletion jobs</td>
-					<td>7.4.7 (Retention)</td>
-			</tr>
-			<tr>
-					<td>Temporary file accumulation</td>
-					<td>Unprocessed exports, staging data</td>
-					<td>7.4.6 (Temporary files)</td>
-			</tr>
-			<tr>
-					<td>Bulk export detection</td>
-					<td>Unusual data access patterns</td>
-					<td>7.4.2 (Limit processing)</td>
-			</tr>
-	</tbody>
-</table>
-<p>Pick the metrics that matter for your regulatory context. A healthcare application needs different checks than an e-commerce platform.</p>
-
-
-
-
-<h3 id="a-real-scenario-the-3-am-alert-that-wasnt"><a href="https://daily-devops.net/posts/privacy-health-checks-data-access-patterns/#a-real-scenario-the-3-am-alert-that-wasnt" title="A Real Scenario: The 3 AM Alert That Wasn&rsquo;t">A Real Scenario: The 3 AM Alert That Wasn&rsquo;t</a></h3>
-<p>Consider what happens when your retention policy fails at 3 AM. Without privacy health checks, you discover the problem three weeks later during a routine database review—or worse, during an audit. The data that should have been deleted is still there, accumulating liability.</p>
-<p>With a <code>RetentionPolicyHealthCheck</code> running every five minutes, you know within the hour. The health endpoint returns <code>Degraded</code> as soon as the last success is more than 24 hours old (and <code>Unhealthy</code> after 48 hours), your monitoring system fires an alert, and someone investigates before breakfast. <code>Degraded</code> still answers with HTTP 200 by default, so map it to another code in <code>ResultStatusCodes</code> if your monitor only checks the status code. The fix might be trivial—a database connection timeout, a permission change that broke the service account. But you caught it in hours, not weeks.</p>
-<p>That&rsquo;s the difference between &ldquo;we have a retention policy&rdquo; and &ldquo;we can prove our retention policy works.&rdquo;</p>
-
-
-
-
-<h2 id="the-audit-conversation-changes"><a href="https://daily-devops.net/posts/privacy-health-checks-data-access-patterns/#the-audit-conversation-changes" title="The Audit Conversation Changes">The Audit Conversation Changes</a></h2>
-<p>Without privacy health checks:</p>
-<blockquote>
-<p>&ldquo;How do you verify your retention policies execute?&rdquo;<br>
-&ldquo;We have logs&hellip; somewhere. Let me check with the DBA.&rdquo;</p>
-</blockquote>
-<p>With privacy health checks:</p>
-<blockquote>
-<p>&ldquo;How do you verify your retention policies execute?&rdquo;<br>
-&ldquo;Here&rsquo;s the Application Insights dashboard showing execution history, and here are the alerts that fire when execution fails. Last incident was three months ago—resolved in 47 minutes.&rdquo;</p>
-</blockquote>
-<p>The implementation cost—two health check classes and a few lines of registration—delivers continuous compliance verification that turns audit questions into dashboard demos.</p>
-
-
-
-
-<h2 id="start-here"><a href="https://daily-devops.net/posts/privacy-health-checks-data-access-patterns/#start-here" title="Start Here">Start Here</a></h2>
-<p>You don&rsquo;t need to implement all of this at once. Add one privacy health check this week—pick whatever metric keeps you up at night:</p>
-<ul>
-<li><strong>Consent expiration</strong> if GDPR compliance is your concern</li>
-<li><strong>Retention policy execution</strong> if your deletion jobs are a black box</li>
-<li><strong>Data volume trends</strong> if you&rsquo;re not sure what&rsquo;s accumulating where</li>
-</ul>
-<p>One health check. One metric. One new endpoint. That&rsquo;s enough to answer questions your infrastructure health checks never could—and enough to change the tone of your next compliance conversation.</p>
-<p>Privacy compliance is an operational discipline. Your monitoring should reflect that.</p>
 ]]></content>
   </entry>
 </feed>
